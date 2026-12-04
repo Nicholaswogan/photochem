@@ -1480,7 +1480,7 @@ contains
 
   end function
 
-  module subroutine jacobian(self, lda_neqs, neqs, usol_flat, jac, err)
+  module subroutine jacobian(self, lda_neqs, neqs, tn, usol_flat, jac, err)
     use photochem_enum, only: MosesBC, VelocityBC, DensityBC, PressureBC, FluxBC, VelocityDistributedFluxBC
     use photochem_enum, only: ZahnleHydrogenEscape
     use photochem_enum, only: AnalyticalJacobian, AutodiffJacobian, &
@@ -1490,6 +1490,7 @@ contains
     
     class(EvoAtmosphere), target, intent(inout) :: self
     integer, intent(in) :: lda_neqs, neqs
+    real(dp), intent(in) :: tn
     real(dp), target, intent(in) :: usol_flat(neqs)
     real(dp), intent(out), target :: jac(lda_neqs)
     character(:), allocatable, intent(out) :: err
@@ -1520,6 +1521,8 @@ contains
             'related to some mixing ratios getting too negative.'
       return 
     endif
+
+    wrk%tn = tn
   
     call prep_atmosphere_unchecked(self, usol_in, SyncProfileIfContinuous, err)
     if (allocated(err)) return

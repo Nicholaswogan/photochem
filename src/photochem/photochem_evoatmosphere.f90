@@ -597,10 +597,11 @@ module photochem_evoatmosphere
     !! The input state uses the same altitude-major flattened storage as the
     !! right-hand side. `jac` uses the extended band-matrix storage expected by
     !! the SUNDIALS band linear solver.
-    module subroutine jacobian(self, lda_neqs, neqs, usol_flat, jac, err)
+    module subroutine jacobian(self, lda_neqs, neqs, tn, usol_flat, jac, err)
       class(EvoAtmosphere), target, intent(inout) :: self
       integer, intent(in) :: lda_neqs !! Size of the extended band-matrix storage.
       integer, intent(in) :: neqs !! Number of ODE equations, `dat%nq*var%nz`.
+      real(dp), intent(in) :: tn !! Evaluation time (s).
       !> Flattened evolved gas and condensed-material number densities
       !! (molecules/cm^3).
       real(dp), target, intent(in) :: usol_flat(neqs)

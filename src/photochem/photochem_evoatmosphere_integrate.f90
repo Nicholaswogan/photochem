@@ -130,7 +130,7 @@ contains
     call c_f_pointer(c_loc(yvec_raw(1)), yvec, [self%var%neqs])
     Jmat_raw => FSUNBandMatrix_Data(sunmat_J)
     call c_f_pointer(c_loc(Jmat_raw(1)), Jmat, [self%var%neqs*self%dat%lda])
-    call self%jacobian(self%dat%lda*self%var%neqs, self%var%neqs, yvec, Jmat, err)
+    call self%jacobian(self%dat%lda*self%var%neqs, self%var%neqs, tn, yvec, Jmat, err)
     if (allocated(err)) then
       if (self%var%verbose > 0) then
         print*,trim(err)//". CVODE will attempt to correct the error."

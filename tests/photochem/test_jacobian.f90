@@ -174,7 +174,7 @@ contains
     allocate(jac(pc%dat%lda*pc%var%neqs))
 
     pc%var%jacobian_method = AutodiffJacobian
-    call pc%jacobian(size(jac), pc%var%neqs, usol_flat, jac, err)
+    call pc%jacobian(size(jac), pc%var%neqs, 0.0_dp, usol_flat, jac, err)
     if (allocated(err)) then
       print *, trim(err)
       stop 1
@@ -182,7 +182,7 @@ contains
     jac_autodiff = pc%wrk%djac_chem
 
     pc%var%jacobian_method = AnalyticalJacobian
-    call pc%jacobian(size(jac), pc%var%neqs, usol_flat, jac, err)
+    call pc%jacobian(size(jac), pc%var%neqs, 0.0_dp, usol_flat, jac, err)
     if (allocated(err)) then
       print *, trim(err)
       stop 1
@@ -245,7 +245,7 @@ contains
     enddo
 
     pc%var%jacobian_method = AnalyticalJacobian
-    call pc%jacobian(size(jac), pc%var%neqs, usol_flat, jac, err)
+    call pc%jacobian(size(jac), pc%var%neqs, 0.0_dp, usol_flat, jac, err)
     if (allocated(err)) then
       print *, trim(err)
       stop 1
@@ -253,7 +253,7 @@ contains
     chemistry_with = pc%wrk%djac_chem
 
     pc%dat%gas_rainout = .false.
-    call pc%jacobian(size(jac), pc%var%neqs, usol_flat, jac, err)
+    call pc%jacobian(size(jac), pc%var%neqs, 0.0_dp, usol_flat, jac, err)
     pc%dat%gas_rainout = .true.
     if (allocated(err)) then
       print *, trim(err)
