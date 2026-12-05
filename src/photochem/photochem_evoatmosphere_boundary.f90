@@ -3,6 +3,44 @@ submodule(photochem_evoatmosphere) photochem_evoatmosphere_boundary
 
 contains
 
+  module subroutine set_reaction_rate_multiplier(self, reaction, multiplier, err)
+    use, intrinsic :: iso_c_binding, only: c_associated
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use photochem_enum, only: PhotolysisRateType
+
+    class(EvoAtmosphere), intent(inout) :: self
+    integer, intent(in) :: reaction
+    real(dp), intent(in) :: multiplier
+    character(:), allocatable, intent(out) :: err
+
+    if (.not. allocated(self%wrk)) then
+      err = 'Configure the model before setting a reaction rate multiplier.'
+      return
+    endif
+    if (c_associated(self%wrk%sun%cvode_mem)) then
+      err = 'Call destroy_stepper before setting a reaction rate multiplier.'
+      return
+    endif
+    if (reaction < 1 .or. reaction > self%dat%nrT) then
+      err = 'Reaction index is out of range.'
+      return
+    endif
+    if (reaction > self%dat%nrF .or. self%dat%rx(reaction)%rp%rxtype == PhotolysisRateType) then
+      err = 'Reaction rate multipliers can only be set for forward non-photolysis reactions.'
+      return
+    endif
+    if (.not. ieee_is_finite(multiplier)) then
+      err = 'Reaction rate multiplier must be positive and finite.'
+      return
+    endif
+    if (multiplier <= 0.0_dp) then
+      err = 'Reaction rate multiplier must be positive and finite.'
+      return
+    endif
+
+    self%var%reaction_rate_multiplier(reaction) = multiplier
+  end subroutine
+
   module subroutine gas_fluxes(self, surf_fluxes, top_fluxes, err)
     class(EvoAtmosphere), target, intent(inout) :: self
     real(dp), intent(out) :: surf_fluxes(:)

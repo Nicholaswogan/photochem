@@ -1,5 +1,6 @@
 
 cimport EvoAtmosphere_pxd as ea_pxd
+from cpython.number cimport PyNumber_Index
 
 cdef class EvoAtmosphere:
   """A one-dimensional photochemical model.
@@ -562,6 +563,35 @@ cdef class EvoAtmosphere:
     if len(err.strip()) > 0:
       raise PhotoException(err.decode("utf-8").strip())
     return jac
+
+  def set_reaction_rate_multiplier(self, index, double multiplier):
+    """Set the multiplier on the effective rate of a forward non-photolysis reaction.
+
+    This replaces any previous multiplier. A thermochemically derived
+    reverse coefficient inherits the multiplier. An explicit reaction entry
+    has its own multiplier. For a falloff reaction the same factor scales
+    the effective coefficient at every pressure.
+
+    Call ``destroy_stepper()`` first if a stepper is initialized. The new
+    multiplier takes effect the next time rates are evaluated. Multipliers
+    belong to the model configuration and are outside atmospheric snapshots.
+
+    Parameters
+    ----------
+    index : int
+        Zero-based index into ``self.dat.reaction_equations``. Use the index
+        of the intended entry if equations are duplicated. Photolysis and
+        derived reverse entries cannot be set.
+    multiplier : float
+        Positive finite factor. Pass 1.0 to restore the mechanism rate.
+    """
+    cdef int reaction = PyNumber_Index(index) + 1
+    cdef char err[ERR_LEN+1]
+    ea_pxd.evoatmosphere_set_reaction_rate_multiplier_wrapper(
+      self._ptr, &reaction, &multiplier, err
+    )
+    if len(err.strip()) > 0:
+      raise PhotoException(err.decode("utf-8").strip())
 
   def out2atmosphere_txt(self,str filename, int number_of_decimals=5, bool overwrite = False, bool clip = True):
     """Save the prepared atmosphere in the legacy text atmosphere format.

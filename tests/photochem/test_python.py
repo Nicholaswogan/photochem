@@ -113,6 +113,82 @@ def test_rhs_and_solver_jacobian():
         pc.destroy_stepper()
 
 
+def test_reaction_rate_multipliers():
+    inputs = tuple(fixture_file(name) for name in ("settings.yaml", "sun.txt", "atmosphere.txt"))
+    pc = EvoAtmosphere(zahnle_earth, *inputs)
+    nominal = EvoAtmosphere(zahnle_earth, *inputs)
+    state = pc.wrk.usol
+    equations = pc.dat.reaction_equations
+    thermal = equations.index("CH4 + OH => CH3 + H2O")
+    reverse = equations.index("CH3 + H2O => CH4 + OH")
+    falloff = equations.index("H + H + M => H2 + M")
+    falloff_reverse = equations.index("H2 + M => H + H + M")
+    photolysis = pc.dat.photonums[0] - 1
+    baseline = pc.right_hand_side(state, 0.0)
+    baseline_rates = pc.wrk.rx_rates
+    baseline_jacobian = pc.jacobian(state, 0.0)
+
+    # Double the Arrhenius coefficient and both limits of the falloff curve
+    # in an independent mechanism, using the same state and forcing.
+    mechanism = Path(zahnle_earth).read_text()
+    thermal_entry = (
+        "- equation: CH4 + OH <=> CH3 + H2O\n"
+        "  rate-constant: {A: 2.578403e-17, b: 1.83, Ea: 1396.0}"
+    )
+    falloff_entry = (
+        "- equation: H + H (+ M) <=> H2 (+ M)\n"
+        "  type: falloff\n"
+        "  low-P-rate-constant: {A: 2.696221e-31, b: -0.6, Ea: 0.0}\n"
+        "  high-P-rate-constant: {A: 1.0e-12, b: 0.0, Ea: 0.0}"
+    )
+    assert mechanism.count(thermal_entry) == mechanism.count(falloff_entry) == 1
+    mechanism = mechanism.replace(thermal_entry, thermal_entry.replace("2.578403e-17", "5.156806e-17"))
+    mechanism = mechanism.replace(
+        falloff_entry, falloff_entry.replace("2.696221e-31", "5.392442e-31").replace("1.0e-12", "2.0e-12")
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        edited_path = Path(tmp) / "mechanism.yaml"
+        edited_path.write_text(mechanism)
+        edited = EvoAtmosphere(str(edited_path), *inputs)
+
+    pc.set_reaction_rate_multiplier(thermal, 0.5)
+    pc.set_reaction_rate_multiplier(thermal, 2.0)
+    pc.set_reaction_rate_multiplier(falloff, 2.0)
+    perturbed = pc.right_hand_side(state, 0.0)
+    assert np.any(perturbed != baseline)
+    expected_rates = baseline_rates.copy()
+    expected_rates[:, [thermal, reverse, falloff, falloff_reverse]] *= 2.0
+    np.testing.assert_allclose(pc.wrk.rx_rates, expected_rates, rtol=1e-14, atol=0.0)
+    np.testing.assert_allclose(perturbed, edited.right_hand_side(state, 0.0), rtol=1e-13, atol=0.0)
+    np.testing.assert_allclose(
+        pc.jacobian(state, 0.0), edited.jacobian(state, 0.0), rtol=1e-13, atol=0.0
+    )
+    np.testing.assert_array_equal(nominal.right_hand_side(state, 0.0), baseline)
+
+    for invalid_index in (-1, len(equations)):
+        with np.testing.assert_raises_regex(PhotoException, "out of range"):
+            pc.set_reaction_rate_multiplier(invalid_index, 2.0)
+    for unsupported_index in (photolysis, reverse):
+        with np.testing.assert_raises_regex(PhotoException, "forward non-photolysis"):
+            pc.set_reaction_rate_multiplier(unsupported_index, 2.0)
+    for invalid_factor in (0.0, -1.0, np.nan, np.inf):
+        with np.testing.assert_raises_regex(PhotoException, "positive and finite"):
+            pc.set_reaction_rate_multiplier(thermal, invalid_factor)
+
+    pc.initialize_stepper(state)
+    try:
+        with np.testing.assert_raises_regex(PhotoException, "destroy_stepper"):
+            pc.set_reaction_rate_multiplier(thermal, 1.0)
+        assert pc.step() > 0.0
+    finally:
+        pc.destroy_stepper()
+
+    pc.set_reaction_rate_multiplier(thermal, 1.0)
+    pc.set_reaction_rate_multiplier(falloff, 1.0)
+    np.testing.assert_array_equal(pc.right_hand_side(state, 0.0), baseline)
+    np.testing.assert_array_equal(pc.jacobian(state, 0.0), baseline_jacobian)
+
+
 def test_packaged_solar_spectrum():
     """The modern-Sun spectrum is reproducible without network access."""
     requests_get = stars.requests.get
@@ -1595,6 +1671,7 @@ def main():
     test_package_version_ownership()
     test_runtime_data_defaults()
     test_rhs_and_solver_jacobian()
+    test_reaction_rate_multipliers()
     test_packaged_solar_spectrum()
     test_component_error_contracts()
     test_exposed_photochem_state()

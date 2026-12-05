@@ -146,6 +146,7 @@ module photochem_evoatmosphere
     procedure :: set_lower_bc
     procedure :: set_upper_bc
     procedure :: set_rate_fcn
+    procedure :: set_reaction_rate_multiplier
 
     !~~ photochem_evoatmosphere_profiles.f90 ~~!
     procedure :: set_temperature
@@ -867,6 +868,17 @@ module photochem_evoatmosphere
       character(len=*), intent(in) :: bc_type !! Boundary condition type
       real(dp), optional, intent(in) :: veff !! effusion velocity (cm/s)
       real(dp), optional, intent(in) :: flux !! Flux (molecules/cm^2/s)
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    !> Set one forward non-photolysis rate multiplier. Pass one to restore the mechanism rate.
+    !!
+    !! A thermochemically derived reverse rate inherits the multiplier.
+    !! Requires an inactive stepper. Multipliers are model configuration.
+    module subroutine set_reaction_rate_multiplier(self, reaction, multiplier, err)
+      class(EvoAtmosphere), intent(inout) :: self
+      integer, intent(in) :: reaction !! One-based index into `dat%reaction_equations`.
+      real(dp), intent(in) :: multiplier !! Positive finite multiplier.
       character(:), allocatable, intent(out) :: err
     end subroutine
 
