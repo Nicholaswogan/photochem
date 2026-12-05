@@ -473,6 +473,96 @@ cdef class EvoAtmosphere:
     if len(err.strip()) > 0:
       raise PhotoException(err.decode("utf-8").strip())
 
+  def right_hand_side(self, ndarray[double, ndim=2] usol, double t):
+    """Evaluate the full chemistry and transport tendency at a given time.
+
+    The tendency includes boundary conditions, external sources, and
+    composition-dependent photolysis. Evaluation updates ``self.wrk``,
+    including its time, and can update stellar flux and continuously
+    synchronized temperature and eddy-diffusion profiles. The input array
+    is preserved. Call ``destroy_stepper()`` first if a stepper is initialized.
+    To evaluate trial states on the current grid with the current layer
+    temperatures and eddy diffusion, call ``clear_press_temp_edd_profile()``
+    before evaluating them.
+
+    Parameters
+    ----------
+    usol : ndarray, shape (nq, nz)
+        Evolved gas and condensed-material number densities in molecules/cm^3.
+    t : float
+        Evaluation time in seconds.
+
+    Returns
+    -------
+    ndarray, shape (nq, nz)
+        Number-density tendency in molecules/cm^3/s.
+    """
+    cdef char err[ERR_LEN+1]
+    cdef int nq = self.dat.nq
+    cdef int nz = self.var.nz
+    cdef int neqs = nq * nz
+    if usol.shape[0] != nq or usol.shape[1] != nz:
+      raise PhotoException("usol must have shape (nq, nz).")
+    if not np.isfinite(t):
+      raise PhotoException("t must be finite.")
+
+    cdef ndarray usol_ = np.asfortranarray(usol)
+    cdef ndarray rhs = np.empty((nq, nz), dtype=np.float64, order="F")
+    ea_pxd.evoatmosphere_right_hand_side_wrapper(
+      self._ptr, &neqs, &t, <const double *>usol_.data, <double *>rhs.data, err
+    )
+    if len(err.strip()) > 0:
+      raise PhotoException(err.decode("utf-8").strip())
+    return rhs
+
+  def jacobian(self, ndarray[double, ndim=2] usol, double t):
+    """Evaluate the banded solver Jacobian at a given state and time.
+
+    The atmosphere is prepared at ``t`` with the same work array, forcing,
+    profile, and stepper behavior as ``right_hand_side``. The input array is
+    preserved.
+
+    The solver matrix holds some prepared quantities fixed during chemistry
+    differentiation, including photolysis rates. Fixed-density and
+    fixed-pressure lower-boundary rows can contain a numerical diagonal
+    term even though their RHS is zero. For steady-state sensitivities,
+    restrict the matrix and RHS to the free variables.
+
+    Parameters
+    ----------
+    usol : ndarray, shape (nq, nz)
+        Evolved gas and condensed-material number densities in molecules/cm^3.
+    t : float
+        Evaluation time in seconds.
+
+    Returns
+    -------
+    ndarray, shape (3*nq + 1, nq*nz)
+        Extended band storage with lower and upper bandwidths of ``nq`` and
+        the diagonal at row ``2*nq``. For indices within the band, matrix
+        entry ``(i, j)`` is stored at ``band[2*nq + i - j, j]``. Matrix
+        indices follow ``usol.ravel(order="F")`` (species vary fastest).
+    """
+    cdef char err[ERR_LEN+1]
+    cdef int nq = self.dat.nq
+    cdef int nz = self.var.nz
+    cdef int neqs = nq * nz
+    cdef int lda = 3 * nq + 1
+    cdef int lda_neqs = lda * neqs
+    if usol.shape[0] != nq or usol.shape[1] != nz:
+      raise PhotoException("usol must have shape (nq, nz).")
+    if not np.isfinite(t):
+      raise PhotoException("t must be finite.")
+
+    cdef ndarray usol_ = np.asfortranarray(usol)
+    cdef ndarray jac = np.empty((lda, neqs), dtype=np.float64, order="F")
+    ea_pxd.evoatmosphere_jacobian_wrapper(
+      self._ptr, &lda_neqs, &neqs, &t, <const double *>usol_.data, <double *>jac.data, err
+    )
+    if len(err.strip()) > 0:
+      raise PhotoException(err.decode("utf-8").strip())
+    return jac
+
   def out2atmosphere_txt(self,str filename, int number_of_decimals=5, bool overwrite = False, bool clip = True):
     """Save the prepared atmosphere in the legacy text atmosphere format.
 

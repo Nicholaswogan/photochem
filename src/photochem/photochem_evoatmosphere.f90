@@ -125,6 +125,8 @@ module photochem_evoatmosphere
     procedure :: production_and_loss
     procedure :: right_hand_side
     procedure :: jacobian
+    procedure, private :: compute_rhs
+    procedure, private :: compute_jacobian
 
     !~~ photochem_evoatmosphere_integrate.f90 ~~!
     procedure :: evolve
@@ -581,6 +583,7 @@ module photochem_evoatmosphere
     !!
     !! `usol_flat` and `rhs` use altitude-major flattened storage: the
     !! `dat%nq` evolved species vary fastest within each atmospheric layer.
+    !! Requires an inactive stepper because evaluation updates model work arrays.
     module subroutine right_hand_side(self, neqs, tn, usol_flat, rhs, err)
       class(EvoAtmosphere), target, intent(inout) :: self
       integer, intent(in) :: neqs !! Number of ODE equations, `dat%nq*var%nz`.
@@ -597,6 +600,7 @@ module photochem_evoatmosphere
     !! The input state uses the same altitude-major flattened storage as the
     !! right-hand side. `jac` uses the extended band-matrix storage expected by
     !! the SUNDIALS band linear solver.
+    !! Requires an inactive stepper because evaluation updates model work arrays.
     module subroutine jacobian(self, lda_neqs, neqs, tn, usol_flat, jac, err)
       class(EvoAtmosphere), target, intent(inout) :: self
       integer, intent(in) :: lda_neqs !! Size of the extended band-matrix storage.
@@ -606,6 +610,24 @@ module photochem_evoatmosphere
       !! (molecules/cm^3).
       real(dp), target, intent(in) :: usol_flat(neqs)
       real(dp), intent(out), target :: jac(lda_neqs) !! Extended band-matrix Jacobian storage.
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    module subroutine compute_rhs(self, neqs, tn, usol_flat, rhs, err)
+      class(EvoAtmosphere), target, intent(inout) :: self
+      integer, intent(in) :: neqs
+      real(dp), intent(in) :: tn
+      real(dp), target, intent(in) :: usol_flat(neqs)
+      real(dp), intent(out) :: rhs(neqs)
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    module subroutine compute_jacobian(self, lda_neqs, neqs, tn, usol_flat, jac, err)
+      class(EvoAtmosphere), target, intent(inout) :: self
+      integer, intent(in) :: lda_neqs, neqs
+      real(dp), intent(in) :: tn
+      real(dp), target, intent(in) :: usol_flat(neqs)
+      real(dp), target, intent(out) :: jac(lda_neqs)
       character(:), allocatable, intent(out) :: err
     end subroutine
 

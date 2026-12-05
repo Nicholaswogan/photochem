@@ -924,7 +924,20 @@ contains
 
   end subroutine
 
-  module subroutine right_hand_side(self, neqs, tn, usol_flat, rhs, err)
+  module procedure right_hand_side
+    use, intrinsic :: iso_c_binding, only: c_associated
+
+    call self%require_atmosphere_initialized('right_hand_side', err)
+    if (allocated(err)) return
+
+    if (c_associated(self%wrk%sun%cvode_mem)) then
+      err = 'Call destroy_stepper before evaluating the right-hand side.'
+      return
+    endif
+    call self%compute_rhs(neqs, tn, usol_flat, rhs, err)
+  end procedure
+
+  module subroutine compute_rhs(self, neqs, tn, usol_flat, rhs, err)
     use iso_c_binding, only: c_ptr, c_f_pointer
     use photochem_const, only: pi, small_real  
     
@@ -940,9 +953,6 @@ contains
     type(PhotochemVars), pointer :: var
     type(PhotochemWrk), pointer :: wrk
     
-    call self%require_atmosphere_initialized('right_hand_side', err)
-    if (allocated(err)) return
-
     dat => self%dat
     var => self%var
     wrk => self%wrk
@@ -1480,7 +1490,20 @@ contains
 
   end function
 
-  module subroutine jacobian(self, lda_neqs, neqs, tn, usol_flat, jac, err)
+  module procedure jacobian
+    use, intrinsic :: iso_c_binding, only: c_associated
+
+    call self%require_atmosphere_initialized('jacobian', err)
+    if (allocated(err)) return
+
+    if (c_associated(self%wrk%sun%cvode_mem)) then
+      err = 'Call destroy_stepper before evaluating the Jacobian.'
+      return
+    endif
+    call self%compute_jacobian(lda_neqs, neqs, tn, usol_flat, jac, err)
+  end procedure
+
+  module subroutine compute_jacobian(self, lda_neqs, neqs, tn, usol_flat, jac, err)
     use photochem_enum, only: MosesBC, VelocityBC, DensityBC, PressureBC, FluxBC, VelocityDistributedFluxBC
     use photochem_enum, only: ZahnleHydrogenEscape
     use photochem_enum, only: AnalyticalJacobian, AutodiffJacobian, &
@@ -1506,9 +1529,6 @@ contains
     integer :: i, k, j, m, mm
     logical :: insert_chemistry_jacobian
   
-    call self%require_atmosphere_initialized('jacobian', err)
-    if (allocated(err)) return
-
     dat => self%dat
     var => self%var
     wrk => self%wrk

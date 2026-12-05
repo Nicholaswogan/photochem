@@ -46,6 +46,10 @@ cdef extern void evoatmosphere_var_get(EvoAtmosphere *ptr, var_pxd.PhotochemVars
 cdef extern void evoatmosphere_wrk_get(EvoAtmosphere *ptr, wrk_pxd.PhotochemWrk **ptr1)
 
 cdef extern void evoatmosphere_prep_atmosphere_wrapper(EvoAtmosphere *ptr, int *nq, int *nz, double *usol, char *err)
+cdef extern void evoatmosphere_right_hand_side_wrapper(EvoAtmosphere *ptr, int *neqs, double *tn,
+                                                       const double *usol, double *rhs, char *err)
+cdef extern void evoatmosphere_jacobian_wrapper(EvoAtmosphere *ptr, int *lda_neqs, int *neqs, double *tn,
+                                                const double *usol, double *jac, char *err)
 
 cdef extern void evoatmosphere_out2atmosphere_txt_wrapper(EvoAtmosphere *ptr, char *filename, int *number_of_decimals, bool *overwrite, bool *clip, char *err)   
 cdef extern void evoatmosphere_gas_fluxes_wrapper(EvoAtmosphere *ptr, int *nq, double *surf_fluxes, double *top_fluxes, char *err)

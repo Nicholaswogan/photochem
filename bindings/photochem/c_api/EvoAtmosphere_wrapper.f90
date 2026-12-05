@@ -241,6 +241,38 @@
     endif
   end subroutine
 
+  subroutine evoatmosphere_right_hand_side_wrapper(ptr, neqs, tn, usol, rhs, err) bind(c)
+    type(c_ptr), value, intent(in) :: ptr
+    integer(c_int), intent(in) :: neqs
+    real(c_double), intent(in) :: tn, usol(neqs)
+    real(c_double), intent(out) :: rhs(neqs)
+    character(c_char), intent(out) :: err(err_len+1)
+
+    character(:), allocatable :: err_f
+    type(EvoAtmosphere), pointer :: pc
+
+    call c_f_pointer(ptr, pc)
+    call pc%right_hand_side(neqs, tn, usol, rhs, err_f)
+    err(1) = c_null_char
+    if (allocated(err_f)) call copy_string_ftoc(err_f, err)
+  end subroutine
+
+  subroutine evoatmosphere_jacobian_wrapper(ptr, lda_neqs, neqs, tn, usol, jac, err) bind(c)
+    type(c_ptr), value, intent(in) :: ptr
+    integer(c_int), intent(in) :: lda_neqs, neqs
+    real(c_double), intent(in) :: tn, usol(neqs)
+    real(c_double), intent(out) :: jac(lda_neqs)
+    character(c_char), intent(out) :: err(err_len+1)
+
+    character(:), allocatable :: err_f
+    type(EvoAtmosphere), pointer :: pc
+
+    call c_f_pointer(ptr, pc)
+    call pc%jacobian(lda_neqs, neqs, tn, usol, jac, err_f)
+    err(1) = c_null_char
+    if (allocated(err_f)) call copy_string_ftoc(err_f, err)
+  end subroutine
+
   subroutine evoatmosphere_out2atmosphere_txt_wrapper(ptr, filename, number_of_decimals, overwrite, clip, err) bind(c)
     type(c_ptr), value, intent(in) :: ptr
     character(kind=c_char), intent(in) :: filename(*)

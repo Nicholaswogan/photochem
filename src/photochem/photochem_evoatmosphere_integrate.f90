@@ -51,7 +51,7 @@ contains
     call c_f_pointer(c_loc(fvec_raw(1)), fvec, [self%var%neqs])
     
     ! fill RHS vector
-    call self%right_hand_side(self%var%neqs, tn, yvec, fvec, err)
+    call self%compute_rhs(self%var%neqs, tn, yvec, fvec, err)
     loc_ierr = FCVodeGetNumSteps(self%wrk%sun%cvode_mem, nsteps)
     
     if (nsteps(1) /= self%wrk%nsteps_previous .and. self%var%verbose > 0) then
@@ -130,7 +130,7 @@ contains
     call c_f_pointer(c_loc(yvec_raw(1)), yvec, [self%var%neqs])
     Jmat_raw => FSUNBandMatrix_Data(sunmat_J)
     call c_f_pointer(c_loc(Jmat_raw(1)), Jmat, [self%var%neqs*self%dat%lda])
-    call self%jacobian(self%dat%lda*self%var%neqs, self%var%neqs, tn, yvec, Jmat, err)
+    call self%compute_jacobian(self%dat%lda*self%var%neqs, self%var%neqs, tn, yvec, Jmat, err)
     if (allocated(err)) then
       if (self%var%verbose > 0) then
         print*,trim(err)//". CVODE will attempt to correct the error."

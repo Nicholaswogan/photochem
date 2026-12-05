@@ -2,8 +2,10 @@
 
 import tempfile
 import copy
+import ctypes
 import gc
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -47,6 +49,68 @@ def test_runtime_data_defaults():
         double_radiative_grid=False,
     )
     assert c.P.size > 0
+
+
+def test_rhs_and_solver_jacobian():
+    pc = EvoAtmosphere(
+        zahnle_earth,
+        fixture_file("settings.yaml"),
+        fixture_file("sun.txt"),
+        fixture_file("atmosphere.txt"),
+    )
+    pc.clear_press_temp_edd_profile()
+    usol = pc.wrk.usol
+    nq, nz = usol.shape
+    nominal_flux = pc.var.photon_flux
+    callback_type = ctypes.CFUNCTYPE(
+        None, ctypes.c_double, ctypes.c_int32, ctypes.POINTER(ctypes.c_double)
+    )
+    times = []
+
+    @callback_type
+    def photon_flux(t, nw, flux):
+        times.append(t)
+        np.ctypeslib.as_array(flux, shape=(nw,))[:] = t * nominal_flux
+
+    pc.var.photon_flux_fcn = SimpleNamespace(
+        ctypes=photon_flux, address=ctypes.cast(photon_flux, ctypes.c_void_p).value
+    )
+    original = usol.copy()
+    band = pc.jacobian(usol, t=2.0)
+    assert pc.wrk.tn == 2.0
+    rhs = pc.right_hand_side(usol, t=1.0)
+    assert pc.wrk.tn == 1.0
+    assert times == [2.0, 1.0]
+    np.testing.assert_array_equal(usol, original)
+    assert band.shape == (3*nq + 1, nq*nz)
+    assert rhs.shape == (nq, nz)
+    assert np.isfinite(band).all() and np.isfinite(rhs).all()
+    pc.var.photon_flux_fcn = None
+
+    fixed = np.flatnonzero(pc.var.lowerboundcond == photochem.PressureBC)
+    assert fixed.size > 0
+    np.testing.assert_array_equal(rhs[fixed, 0], 0.0)
+    for evaluate, expected in ((pc.right_hand_side, rhs), (pc.jacobian, band)):
+        assert expected.flags.f_contiguous
+        np.testing.assert_array_equal(
+            evaluate(np.ascontiguousarray(usol), t=2.0), evaluate(usol, t=2.0)
+        )
+        with np.testing.assert_raises_regex(PhotoException, "shape"):
+            evaluate(usol.T, t=1.0)
+        with np.testing.assert_raises_regex(PhotoException, "finite"):
+            evaluate(usol, t=np.nan)
+        invalid = usol.copy()
+        invalid[0, 0] = np.nan
+        with np.testing.assert_raises_regex(PhotoException, "NaNs"):
+            evaluate(invalid, t=1.0)
+
+    pc.initialize_stepper(usol)
+    try:
+        for evaluate in (pc.right_hand_side, pc.jacobian):
+            with np.testing.assert_raises_regex(PhotoException, "destroy_stepper"):
+                evaluate(usol, t=1.0)
+    finally:
+        pc.destroy_stepper()
 
 
 def test_packaged_solar_spectrum():
@@ -1530,6 +1594,7 @@ def main():
     test_custom_optical_properties()
     test_package_version_ownership()
     test_runtime_data_defaults()
+    test_rhs_and_solver_jacobian()
     test_packaged_solar_spectrum()
     test_component_error_contracts()
     test_exposed_photochem_state()
