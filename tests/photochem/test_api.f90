@@ -13,6 +13,7 @@ contains
   subroutine test()
     call test_custom_optical_properties()
     call test_native_reaction_rate_edit()
+    call test_troe_falloff()
     call test_initialization_state()
     call test_model_state()
     call test_model_state_hdf5()
@@ -84,6 +85,24 @@ contains
     end select
     call pc%update_reaction_rate(index, nominal, err)
     if (allocated(err)) error stop 'Failed to restore rate'
+  end subroutine
+
+  subroutine test_troe_falloff()
+    use photochem_eqns, only: Troe_noT2, Troe_withT2
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    real(dp), parameter :: pressures(3) = [1.0e-4_dp, 1.0_dp, 1.0e4_dp]
+    ! Reference values from the Troe formula at 250 K, A=0.5, T1=T3=1000 K.
+    real(dp), parameter :: no_T2(3) = [0.9737343683463806_dp, 0.8003958825439815_dp, 0.9974415001209349_dp]
+    real(dp), parameter :: with_T2(3) = [0.9825509068755686_dp, 0.8592103954426904_dp, 0.9985388621350377_dp]
+    real(dp) :: actual(2)
+    integer :: i
+
+    do i = 1, size(pressures)
+      actual = [Troe_noT2(0.5_dp, 1000.0_dp, 1000.0_dp, 250.0_dp, pressures(i)), &
+                Troe_withT2(0.5_dp, 1000.0_dp, 700.0_dp, 1000.0_dp, 250.0_dp, pressures(i))]
+      if (.not. all(ieee_is_finite(actual))) error stop 'Troe falloff returned a nonfinite factor'
+      if (any(abs(actual - [no_T2(i), with_T2(i)]) > 1.0e-13_dp)) error stop 'Incorrect Troe falloff factor'
+    enddo
   end subroutine
 
   subroutine test_custom_optical_properties()

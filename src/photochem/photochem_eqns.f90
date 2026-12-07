@@ -267,12 +267,13 @@ contains
     real(dp), intent(in) :: A, T1, T3, T, Pr
     real(dp) :: F
     
-    real(dp) :: log10Fcent, f1, C, N
+    real(dp) :: log10Fcent, f1, C, N, shifted_log_pressure
     
     log10Fcent = log10((1.0_dp-A)*exp(-T/T3) + A*exp(-T/T1))
     C = -0.4e0_dp - 0.67e0_dp*log10Fcent
     N = 0.75e0_dp - 1.27e0_dp*log10Fcent
-    f1 = (log10(Pr) + C)/(N - 0.14e0_dp*(log10(Pr + C)))
+    shifted_log_pressure = log10(Pr) + C
+    f1 = shifted_log_pressure/(N - 0.14e0_dp*shifted_log_pressure)
     F = 10.0_dp**((log10Fcent)/(1.0_dp + f1**2.0_dp))
   end function
 
@@ -280,12 +281,13 @@ contains
     real(dp), intent(in) :: A, T1, T2, T3, T, Pr
     real(dp) :: F
     
-    real(dp) :: log10Fcent, f1, C, N
+    real(dp) :: log10Fcent, f1, C, N, shifted_log_pressure
     
     log10Fcent = log10((1.0_dp-A)*exp(-T/T3) + A*exp(-T/T1) + exp(-T2/T))
     C = -0.4e0_dp - 0.67e0_dp*log10Fcent
     N = 0.75e0_dp - 1.27e0_dp*log10Fcent
-    f1 = (log10(Pr) + C)/(N - 0.14e0_dp*(log10(Pr + C)))
+    shifted_log_pressure = log10(Pr) + C
+    f1 = shifted_log_pressure/(N - 0.14e0_dp*shifted_log_pressure)
     F = 10.0_dp**((log10Fcent)/(1.0_dp + f1**2.0_dp))
   end function
 
