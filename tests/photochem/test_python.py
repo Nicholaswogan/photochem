@@ -194,7 +194,7 @@ def test_typed_reaction_rates():
     np.testing.assert_array_equal(pc.right_hand_side(state, 0.0), baseline)
 
 
-def test_reaction_rate_multipliers():
+def test_uniform_rate_scaling():
     inputs = tuple(fixture_file(name) for name in ("settings.yaml", "sun.txt", "atmosphere.txt"))
     pc = EvoAtmosphere(zahnle_earth, *inputs)
     nominal = EvoAtmosphere(zahnle_earth, *inputs)
@@ -204,7 +204,6 @@ def test_reaction_rate_multipliers():
     reverse = equations.index("CH3 + H2O => CH4 + OH")
     falloff = equations.index("H + H + M => H2 + M")
     falloff_reverse = equations.index("H2 + M => H + H + M")
-    photolysis = pc.dat.photonums[0] - 1
     baseline = pc.right_hand_side(state, 0.0)
     baseline_rates = pc.wrk.rx_rates
     baseline_jacobian = pc.jacobian(state, 0.0)
@@ -232,9 +231,12 @@ def test_reaction_rate_multipliers():
         edited_path.write_text(mechanism)
         edited = EvoAtmosphere(str(edited_path), *inputs)
 
-    pc.set_reaction_rate_multiplier(thermal, 0.5)
-    pc.set_reaction_rate_multiplier(thermal, 2.0)
-    pc.set_reaction_rate_multiplier(falloff, 2.0)
+    thermal_rate = pc.get_reaction_rate(thermal)
+    falloff_rate = pc.get_reaction_rate(falloff)
+    pc.update_reaction_rate(thermal, replace(thermal_rate, A=2 * thermal_rate.A))
+    pc.update_reaction_rate(
+        falloff, replace(falloff_rate, A0=2 * falloff_rate.A0, Ainf=2 * falloff_rate.Ainf)
+    )
     perturbed = pc.right_hand_side(state, 0.0)
     assert np.any(perturbed != baseline)
     expected_rates = baseline_rates.copy()
@@ -246,26 +248,8 @@ def test_reaction_rate_multipliers():
     )
     np.testing.assert_array_equal(nominal.right_hand_side(state, 0.0), baseline)
 
-    for invalid_index in (-1, len(equations)):
-        with np.testing.assert_raises_regex(PhotoException, "out of range"):
-            pc.set_reaction_rate_multiplier(invalid_index, 2.0)
-    for unsupported_index in (photolysis, reverse):
-        with np.testing.assert_raises_regex(PhotoException, "forward non-photolysis"):
-            pc.set_reaction_rate_multiplier(unsupported_index, 2.0)
-    for invalid_factor in (0.0, -1.0, np.nan, np.inf):
-        with np.testing.assert_raises_regex(PhotoException, "positive and finite"):
-            pc.set_reaction_rate_multiplier(thermal, invalid_factor)
-
-    pc.initialize_stepper(state)
-    try:
-        with np.testing.assert_raises_regex(PhotoException, "destroy_stepper"):
-            pc.set_reaction_rate_multiplier(thermal, 1.0)
-        assert pc.step() > 0.0
-    finally:
-        pc.destroy_stepper()
-
-    pc.set_reaction_rate_multiplier(thermal, 1.0)
-    pc.set_reaction_rate_multiplier(falloff, 1.0)
+    pc.update_reaction_rate(thermal, thermal_rate)
+    pc.update_reaction_rate(falloff, falloff_rate)
     np.testing.assert_array_equal(pc.right_hand_side(state, 0.0), baseline)
     np.testing.assert_array_equal(pc.jacobian(state, 0.0), baseline_jacobian)
 
@@ -1752,7 +1736,7 @@ def main():
     test_package_version_ownership()
     test_runtime_data_defaults()
     test_rhs_and_solver_jacobian()
-    test_reaction_rate_multipliers()
+    test_uniform_rate_scaling()
     test_typed_reaction_rates()
     test_packaged_solar_spectrum()
     test_component_error_contracts()

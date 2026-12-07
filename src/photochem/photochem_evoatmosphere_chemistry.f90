@@ -153,9 +153,6 @@ contains
         ! Photolysis coefficients are computed separately.
         cycle
       end select
-      if (var%reaction_rate_multiplier(i) /= 1.0_dp) then
-        rx_rates(:,i) = rx_rates(:,i) * var%reaction_rate_multiplier(i)
-      endif
 
     enddo ! end loop over forward reactions
     

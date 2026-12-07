@@ -414,21 +414,6 @@
     if (allocated(err_f)) call copy_string_ftoc(err_f, err)
   end subroutine
 
-  subroutine evoatmosphere_set_reaction_rate_multiplier_wrapper(ptr, reaction, multiplier, err) bind(c)
-    type(c_ptr), value, intent(in) :: ptr
-    integer(c_int), intent(in) :: reaction
-    real(c_double), intent(in) :: multiplier
-    character(c_char), intent(out) :: err(err_len+1)
-
-    character(:), allocatable :: err_f
-    type(EvoAtmosphere), pointer :: pc
-
-    call c_f_pointer(ptr, pc)
-    call pc%set_reaction_rate_multiplier(reaction, multiplier, err_f)
-    err(1) = c_null_char
-    if (allocated(err_f)) call copy_string_ftoc(err_f, err)
-  end subroutine
-
   subroutine evoatmosphere_out2atmosphere_txt_wrapper(ptr, filename, number_of_decimals, overwrite, clip, err) bind(c)
     type(c_ptr), value, intent(in) :: ptr
     character(kind=c_char), intent(in) :: filename(*)

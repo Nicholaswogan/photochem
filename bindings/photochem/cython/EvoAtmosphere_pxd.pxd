@@ -54,8 +54,6 @@ cdef extern void evoatmosphere_get_reaction_rate_wrapper(EvoAtmosphere *ptr, int
     int *kind, int *falloff, double *params, int *n, int *ids, double *efficiencies, char *err)
 cdef extern void evoatmosphere_update_reaction_rate_wrapper(EvoAtmosphere *ptr, int *reaction, int *capacity,
     int *kind, int *falloff, double *params, bool *supplied, int *n, int *ids, double *efficiencies, char *err)
-cdef extern void evoatmosphere_set_reaction_rate_multiplier_wrapper(EvoAtmosphere *ptr, int *reaction,
-                                                                    double *multiplier, char *err)
 
 cdef extern void evoatmosphere_out2atmosphere_txt_wrapper(EvoAtmosphere *ptr, char *filename, int *number_of_decimals, bool *overwrite, bool *clip, char *err)   
 cdef extern void evoatmosphere_gas_fluxes_wrapper(EvoAtmosphere *ptr, int *nq, double *surf_fluxes, double *top_fluxes, char *err)

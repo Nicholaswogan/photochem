@@ -117,9 +117,6 @@ module photochem_vars
     !> Functions for settings time-dependent production rates (nq)
     type(time_dependent_rate_fcns), allocatable :: rate_fcns(:)
 
-    !> Multipliers on effective forward non-photolysis rate coefficients, indexed by reaction.
-    real(dp), allocatable :: reaction_rate_multiplier(:)
-
     ! Atmospheres structure
     real(dp) :: bottom_atmos = 0.0_dp !! Bottom altitude of the model domain (cm).
     real(dp) :: top_atmos = 0.0_dp !! Top altitude of the model domain (cm).
@@ -517,7 +514,6 @@ contains
     call apply_vars_settings(dat, settings, var, err)
     if (allocated(err)) return
 
-    allocate(var%reaction_rate_multiplier(dat%nrF), source=1.0_dp)
     allocate(var%photon_flux(dat%nw))
     call read_stellar_flux(flux_file, dat%nw, dat%wavl, var%photon_flux, err)
     if (allocated(err)) return
