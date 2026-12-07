@@ -14,6 +14,7 @@ DEF M_STR_LEN = 100;
 DEF STR_LEN = 1024;
 DEF ERR_LEN = 1024;
 
+include "ReactionRates.pyx"
 include "EvoAtmosphere.pyx"
 include "EvoAtmosphereState.pyx"
 include "PhotochemData.pyx"

@@ -12,6 +12,7 @@ contains
 
   subroutine test()
     call test_custom_optical_properties()
+    call test_native_reaction_rate_edit()
     call test_initialization_state()
     call test_model_state()
     call test_model_state_hdf5()
@@ -39,6 +40,50 @@ contains
     call test_update_vertical_grid_atomicity()
     call test_methods(data_file('reaction_mechanisms/zahnle_earth.yaml'))
     call test_methods(test_file('no_particle_test.yaml'))
+  end subroutine
+
+  subroutine test_native_reaction_rate_edit()
+    use photochem, only: BaseRate, ElementaryRate
+    type(EvoAtmosphere) :: pc
+    class(BaseRate), allocatable :: nominal, edited, current
+    character(:), allocatable :: err
+    integer :: index
+    real(dp) :: original_A
+
+    pc = EvoAtmosphere(data_file('reaction_mechanisms/zahnle_earth.yaml'), &
+                       test_file('settings.yaml'), test_file('sun.txt'), data_dir, err)
+    if (allocated(err)) error stop 'Failed to configure rate test model'
+    call pc%get_reaction_rate(0, current, err)
+    if (.not. allocated(err) .or. allocated(current)) error stop 'Invalid rate index was accepted'
+    index = findloc(pc%dat%reaction_equations, 'CH4 + OH => CH3 + H2O', dim=1)
+    call pc%get_reaction_rate(index, nominal, err)
+    if (allocated(err)) error stop 'Failed to read nominal rate'
+    allocate(edited, source=nominal)
+    select type (edited)
+    type is (ElementaryRate)
+      original_A = edited%A
+      edited%A = 2.0_dp * original_A
+    class default
+      error stop 'Rate copy lost its dynamic type'
+    end select
+    call pc%get_reaction_rate(index, current, err)
+    select type (current)
+    type is (ElementaryRate)
+      if (current%A /= original_A) error stop 'Getter returned a live rate'
+    class default
+      error stop 'Expected an elementary rate'
+    end select
+    call pc%update_reaction_rate(index, edited, err)
+    if (allocated(err)) error stop 'Failed to update rate'
+    call pc%get_reaction_rate(index, current, err)
+    select type (current)
+    type is (ElementaryRate)
+      if (current%A /= 2.0_dp * original_A) error stop 'Native update did not change rate'
+    class default
+      error stop 'Update changed rate type'
+    end select
+    call pc%update_reaction_rate(index, nominal, err)
+    if (allocated(err)) error stop 'Failed to restore rate'
   end subroutine
 
   subroutine test_custom_optical_properties()

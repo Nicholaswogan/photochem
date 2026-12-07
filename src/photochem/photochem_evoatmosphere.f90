@@ -1,6 +1,6 @@
 module photochem_evoatmosphere
   use photochem_const, only: dp, s_str_len, m_str_len
-  use photochem_data, only: PhotochemData, ParticleXsections
+  use photochem_data, only: PhotochemData, ParticleXsections, BaseRate
   use photochem_vars, only: PhotochemVars, PressureTempEddProfile, &
                             TOAPressureMaintenance, CustomOpticalProperties
   use photochem_wrk, only: PhotochemWrk
@@ -146,6 +146,8 @@ module photochem_evoatmosphere
     procedure :: set_lower_bc
     procedure :: set_upper_bc
     procedure :: set_rate_fcn
+    procedure :: get_reaction_rate
+    procedure :: update_reaction_rate
     procedure :: set_reaction_rate_multiplier
 
     !~~ photochem_evoatmosphere_profiles.f90 ~~!
@@ -868,6 +870,23 @@ module photochem_evoatmosphere
       character(len=*), intent(in) :: bc_type !! Boundary condition type
       real(dp), optional, intent(in) :: veff !! effusion velocity (cm/s)
       real(dp), optional, intent(in) :: flux !! Flux (molecules/cm^2/s)
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    !> Return a detached copy of a supported forward rate law.
+    module subroutine get_reaction_rate(self, reaction_index, rate, err)
+      class(EvoAtmosphere), intent(in) :: self
+      integer, intent(in) :: reaction_index !! One-based index into `dat%reaction_equations`.
+      class(BaseRate), allocatable, intent(out) :: rate
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    !> Replace numeric rate parameters while preserving the reaction and rate-law structure.
+    !! Requires an inactive stepper. Derived reverse rates follow the updated forward rate.
+    module subroutine update_reaction_rate(self, reaction_index, rate, err)
+      class(EvoAtmosphere), intent(inout) :: self
+      integer, intent(in) :: reaction_index !! One-based index into `dat%reaction_equations`.
+      class(BaseRate), intent(in) :: rate
       character(:), allocatable, intent(out) :: err
     end subroutine
 

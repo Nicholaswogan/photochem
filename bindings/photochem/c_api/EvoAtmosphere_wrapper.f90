@@ -273,6 +273,147 @@
     if (allocated(err_f)) call copy_string_ftoc(err_f, err)
   end subroutine
 
+  subroutine evoatmosphere_get_reaction_rate_wrapper(ptr, reaction, capacity, kind, falloff, &
+                                                      params, n, ids, efficiencies, err) bind(c)
+    use photochem_data, only: BaseRate, ElementaryRate, ThreeBodyRate, FalloffRate, ColliderEfficiencies => Efficiencies
+    type(c_ptr), value, intent(in) :: ptr
+    integer(c_int), intent(in) :: reaction, capacity
+    integer(c_int), intent(out) :: kind, falloff, n, ids(capacity)
+    real(c_double), intent(out) :: params(11), efficiencies(capacity)
+    character(c_char), intent(out) :: err(err_len+1)
+    character(:), allocatable :: err_f
+    type(EvoAtmosphere), pointer :: pc
+    class(BaseRate), allocatable, target :: rate
+    type(ColliderEfficiencies), pointer :: colliders
+
+    call c_f_pointer(ptr, pc)
+    err(1) = c_null_char
+    call pc%get_reaction_rate(reaction, rate, err_f)
+    if (allocated(err_f)) then
+      call copy_string_ftoc(err_f, err)
+      return
+    endif
+
+    kind = rate%rxtype
+    falloff = 0
+    params = 0.0_c_double
+    n = 0
+    nullify(colliders)
+    select type (rate)
+    type is (ElementaryRate)
+      params(:3) = [rate%A, rate%b, rate%Ea]
+    type is (ThreeBodyRate)
+      params(:3) = [rate%A, rate%b, rate%Ea]
+      colliders => rate%eff
+    type is (FalloffRate)
+      falloff = rate%falloff_type
+      params(:6) = [rate%A0, rate%b0, rate%Ea0, rate%Ainf, rate%binf, rate%Eainf]
+      if (allocated(rate%A_T)) params(7) = rate%A_T
+      if (allocated(rate%T1)) params(8) = rate%T1
+      if (allocated(rate%T2)) params(9) = rate%T2
+      if (allocated(rate%T3)) params(10) = rate%T3
+      colliders => rate%eff
+    end select
+
+    if (associated(colliders)) then
+      n = colliders%n_eff
+      if (n > capacity) then
+        call copy_string_ftoc('Insufficient space for collider efficiencies.', err)
+        return
+      endif
+      if (n > 0) then
+        ids(:n) = colliders%eff_sp_inds
+        efficiencies(:n) = colliders%efficiencies
+      endif
+      params(11) = colliders%def_eff
+    endif
+  end subroutine
+
+  subroutine evoatmosphere_update_reaction_rate_wrapper(ptr, reaction, capacity, kind, falloff, &
+                                                         params, supplied, n, ids, efficiencies, err) bind(c)
+    use photochem_data, only: BaseRate, ElementaryRate, ThreeBodyRate, FalloffRate, ColliderEfficiencies => Efficiencies
+    type(c_ptr), value, intent(in) :: ptr
+    integer(c_int), intent(in) :: reaction, capacity
+    integer(c_int), intent(in) :: kind, falloff, n, ids(capacity)
+    real(c_double), intent(in) :: params(11), efficiencies(capacity)
+    logical(c_bool), intent(in) :: supplied(5) ! A_T, T1, T2, T3, default efficiency
+    character(c_char), intent(out) :: err(err_len+1)
+    character(:), allocatable :: err_f
+    type(EvoAtmosphere), pointer :: pc
+    class(BaseRate), allocatable, target :: rate
+    type(ColliderEfficiencies), pointer :: colliders
+    integer :: i, source_index
+
+    call c_f_pointer(ptr, pc)
+    err(1) = c_null_char
+    call pc%get_reaction_rate(reaction, rate, err_f)
+    if (allocated(err_f)) then
+      call copy_string_ftoc(err_f, err)
+      return
+    endif
+
+    if (kind /= rate%rxtype) then
+      call copy_string_ftoc('Cannot change the reaction rate type.', err)
+      return
+    endif
+
+    nullify(colliders)
+    select type (rate)
+    type is (ElementaryRate)
+      rate%A = params(1)
+      rate%b = params(2)
+      rate%Ea = params(3)
+    type is (ThreeBodyRate)
+      rate%A = params(1)
+      rate%b = params(2)
+      rate%Ea = params(3)
+      colliders => rate%eff
+    type is (FalloffRate)
+      if (falloff /= rate%falloff_type) then
+        call copy_string_ftoc('Cannot change the falloff type.', err)
+        return
+      endif
+      if (any(supplied(:4) .and. .not. &
+              [allocated(rate%A_T), allocated(rate%T1), allocated(rate%T2), allocated(rate%T3)])) then
+        call copy_string_ftoc('A supplied Troe parameter is unavailable for this falloff type.', err)
+        return
+      endif
+      rate%A0 = params(1)
+      rate%b0 = params(2)
+      rate%Ea0 = params(3)
+      rate%Ainf = params(4)
+      rate%binf = params(5)
+      rate%Eainf = params(6)
+      if (supplied(1)) rate%A_T = params(7)
+      if (supplied(2)) rate%T1 = params(8)
+      if (supplied(3)) rate%T2 = params(9)
+      if (supplied(4)) rate%T3 = params(10)
+      colliders => rate%eff
+    end select
+
+    if (associated(colliders)) then
+      if (supplied(5)) colliders%def_eff = params(11)
+      ! A negative count indicates that the caller omitted collider efficiencies.
+      if (n >= 0) then
+        if (n /= colliders%n_eff .or. n > capacity) then
+          call copy_string_ftoc('Cannot change the collider species list.', err)
+          return
+        endif
+        do i = 1, n
+          source_index = findloc(ids(:n), colliders%eff_sp_inds(i), dim=1)
+          if (source_index == 0) then
+            call copy_string_ftoc('Cannot change the collider species list.', err)
+            return
+          endif
+          colliders%efficiencies(i) = efficiencies(source_index)
+        enddo
+      endif
+    endif
+
+    call pc%update_reaction_rate(reaction, rate, err_f)
+    if (allocated(err_f)) call copy_string_ftoc(err_f, err)
+  end subroutine
+
   subroutine evoatmosphere_set_reaction_rate_multiplier_wrapper(ptr, reaction, multiplier, err) bind(c)
     type(c_ptr), value, intent(in) :: ptr
     integer(c_int), intent(in) :: reaction

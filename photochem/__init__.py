@@ -1,4 +1,5 @@
 from ._photochem import EvoAtmosphere, EvoAtmosphereState, PhotoException, PressureBC, CondensingParticle, ReactionParticle, __version__
+from ._photochem import ElementaryRate, ThreeBodyRate, FalloffRate, FalloffType, NoFalloff
 from photochem_clima_data import DATA_DIR
 
 # Limits OpenMP threads to 1

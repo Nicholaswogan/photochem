@@ -3,6 +3,179 @@ submodule(photochem_evoatmosphere) photochem_evoatmosphere_boundary
 
 contains
 
+  module subroutine get_reaction_rate(self, reaction_index, rate, err)
+    class(EvoAtmosphere), intent(in) :: self
+    integer, intent(in) :: reaction_index
+    class(BaseRate), allocatable, intent(out) :: rate
+    character(:), allocatable, intent(out) :: err
+
+    call validate_rate_index(self, reaction_index, err)
+    if (allocated(err)) return
+    allocate(rate, source=self%dat%rx(reaction_index)%rp)
+  end subroutine
+
+  module subroutine update_reaction_rate(self, reaction_index, rate, err)
+    use, intrinsic :: iso_c_binding, only: c_associated
+    use photochem_data, only: ElementaryRate, ThreeBodyRate, FalloffRate
+    class(EvoAtmosphere), intent(inout) :: self
+    integer, intent(in) :: reaction_index
+    class(BaseRate), intent(in) :: rate
+    character(:), allocatable, intent(out) :: err
+
+    integer :: rate_kind
+
+    call validate_rate_index(self, reaction_index, err)
+    if (allocated(err)) return
+    if (c_associated(self%wrk%sun%cvode_mem)) then
+      err = 'Call destroy_stepper before updating a reaction rate.'
+      return
+    endif
+
+    associate (current => self%dat%rx(reaction_index)%rp)
+      if (.not. same_type_as(current, rate)) then
+        err = 'Cannot change the reaction rate type.'
+        return
+      endif
+      rate_kind = current%rxtype
+      select type (rate)
+      type is (ElementaryRate)
+        call validate_arrhenius(rate%A, rate%b, rate%Ea, err)
+        if (allocated(err)) return
+      type is (ThreeBodyRate)
+        call validate_arrhenius(rate%A, rate%b, rate%Ea, err)
+        if (allocated(err)) return
+        select type (current)
+        type is (ThreeBodyRate)
+          call validate_efficiencies(current%eff, rate%eff, err)
+          if (allocated(err)) return
+        end select
+      type is (FalloffRate)
+        select type (current)
+        type is (FalloffRate)
+          call validate_falloff(current, rate, err)
+          if (allocated(err)) return
+        end select
+      end select
+    end associate
+
+    self%dat%rx(reaction_index)%rp = rate
+    self%dat%rx(reaction_index)%rp%rxtype = rate_kind
+  end subroutine
+
+  subroutine validate_rate_index(self, reaction_index, err)
+    use photochem_enum, only: ElementaryRateType, ThreeBodyRateType, FalloffRateType
+    class(EvoAtmosphere), intent(in) :: self
+    integer, intent(in) :: reaction_index
+    character(:), allocatable, intent(out) :: err
+
+    if (.not. allocated(self%wrk)) then
+      err = 'Configure the model before accessing reaction rates.'
+      return
+    endif
+    if (reaction_index < 1 .or. reaction_index > self%dat%nrT) then
+      err = 'Reaction index is out of range.'
+      return
+    endif
+    select case (self%dat%rx(reaction_index)%rp%rxtype)
+    case (ElementaryRateType, ThreeBodyRateType, FalloffRateType)
+    case default
+      err = 'This reaction rate type does not support parameter editing.'
+    end select
+  end subroutine
+
+  subroutine validate_arrhenius(A, b, Ea, err)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    real(dp), intent(in) :: A, b, Ea
+    character(:), allocatable, intent(out) :: err
+
+    if (.not. all(ieee_is_finite([A, b, Ea]))) then
+      err = 'Rate parameters must be finite.'
+    elseif (A <= 0.0_dp) then
+      err = 'Pre-exponential factors must be positive.'
+    endif
+  end subroutine
+
+  subroutine validate_efficiencies(current, updated, err)
+    use photochem_data, only: Efficiencies
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    type(Efficiencies), intent(in) :: current, updated
+    character(:), allocatable, intent(out) :: err
+    integer :: n
+
+    n = current%n_eff
+    if (updated%n_eff /= n) then
+      err = 'Cannot change the collider species list.'
+      return
+    endif
+    if (.not. ieee_is_finite(updated%def_eff)) then
+      err = 'Collider efficiencies must be finite.'
+      return
+    endif
+    if (updated%def_eff < 0.0_dp) then
+      err = 'Collider efficiencies must be nonnegative.'
+      return
+    endif
+    if (n == 0) return
+
+    if (.not. allocated(updated%eff_sp_inds) .or. .not. allocated(updated%efficiencies)) then
+      err = 'Supply the existing collider species and their efficiencies.'
+      return
+    endif
+    if (size(updated%eff_sp_inds) /= n .or. size(updated%efficiencies) /= n) then
+      err = 'Cannot change the collider species list.'
+      return
+    endif
+    if (any(updated%eff_sp_inds /= current%eff_sp_inds)) then
+      err = 'Cannot change the collider species list.'
+      return
+    endif
+    if (.not. all(ieee_is_finite(updated%efficiencies))) then
+      err = 'Collider efficiencies must be finite.'
+    elseif (any(updated%efficiencies < 0.0_dp)) then
+      err = 'Collider efficiencies must be nonnegative.'
+    endif
+  end subroutine
+
+  subroutine validate_falloff(current, updated, err)
+    use photochem_data, only: FalloffRate
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    type(FalloffRate), intent(in) :: current, updated
+    character(:), allocatable, intent(out) :: err
+
+    if (updated%falloff_type /= current%falloff_type) then
+      err = 'Cannot change the falloff type.'
+      return
+    endif
+    if ((allocated(updated%A_T) .neqv. allocated(current%A_T)) .or. &
+        (allocated(updated%T1) .neqv. allocated(current%T1)) .or. &
+        (allocated(updated%T2) .neqv. allocated(current%T2)) .or. &
+        (allocated(updated%T3) .neqv. allocated(current%T3))) then
+      err = 'Cannot change which Troe parameters are present.'
+      return
+    endif
+    if (allocated(updated%A_T)) then
+      if (.not. all(ieee_is_finite([updated%A_T, updated%T1, updated%T3]))) then
+        err = 'Troe parameters must be finite.'
+        return
+      endif
+      if (updated%T1 == 0.0_dp .or. updated%T3 == 0.0_dp) then
+        err = 'Troe parameters T1 and T3 must be nonzero.'
+        return
+      endif
+    endif
+    if (allocated(updated%T2)) then
+      if (.not. ieee_is_finite(updated%T2)) then
+        err = 'Troe parameters must be finite.'
+        return
+      endif
+    endif
+    call validate_arrhenius(updated%A0, updated%b0, updated%Ea0, err)
+    if (allocated(err)) return
+    call validate_arrhenius(updated%Ainf, updated%binf, updated%Eainf, err)
+    if (allocated(err)) return
+    call validate_efficiencies(current%eff, updated%eff, err)
+  end subroutine
+
   module subroutine set_reaction_rate_multiplier(self, reaction, multiplier, err)
     use, intrinsic :: iso_c_binding, only: c_associated
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite

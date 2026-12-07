@@ -50,6 +50,10 @@ cdef extern void evoatmosphere_right_hand_side_wrapper(EvoAtmosphere *ptr, int *
                                                        const double *usol, double *rhs, char *err)
 cdef extern void evoatmosphere_jacobian_wrapper(EvoAtmosphere *ptr, int *lda_neqs, int *neqs, double *tn,
                                                 const double *usol, double *jac, char *err)
+cdef extern void evoatmosphere_get_reaction_rate_wrapper(EvoAtmosphere *ptr, int *reaction, int *capacity,
+    int *kind, int *falloff, double *params, int *n, int *ids, double *efficiencies, char *err)
+cdef extern void evoatmosphere_update_reaction_rate_wrapper(EvoAtmosphere *ptr, int *reaction, int *capacity,
+    int *kind, int *falloff, double *params, bool *supplied, int *n, int *ids, double *efficiencies, char *err)
 cdef extern void evoatmosphere_set_reaction_rate_multiplier_wrapper(EvoAtmosphere *ptr, int *reaction,
                                                                     double *multiplier, char *err)
 

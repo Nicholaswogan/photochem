@@ -6,6 +6,7 @@ endif()
 set(_photochem_deps
   AtomConservation.pyx
   AtomConservation_pxd.pxd
+  ReactionRates.pyx
   EvoAtmosphere.pyx
   EvoAtmosphere_pxd.pxd
   EvoAtmosphereState.pyx

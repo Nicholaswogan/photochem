@@ -564,6 +564,126 @@ cdef class EvoAtmosphere:
       raise PhotoException(err.decode("utf-8").strip())
     return jac
 
+  def get_reaction_rate(self, index):
+    """Get a detached copy of the parameters for a forward reaction.
+
+    Parameters
+    ----------
+    index : int
+        Zero-based index into ``self.dat.reaction_equations``.
+
+    Returns
+    -------
+    ElementaryRate or ThreeBodyRate or FalloffRate
+        Rate parameters. Pass an edited copy to ``update_reaction_rate`` to
+        apply changes to the model.
+
+    Raises
+    ------
+    PhotoException
+        If the index is out of range or the reaction has an unsupported rate type.
+    """
+    cdef int reaction = PyNumber_Index(index) + 1
+    cdef int capacity = self.dat.nsp + 2
+    cdef int kind, falloff, n
+    cdef char err[ERR_LEN+1]
+    cdef ndarray params = np.empty(11, dtype=np.float64)
+    cdef ndarray ids = np.empty(capacity, dtype=np.intc)
+    cdef ndarray efficiencies = np.empty(capacity, dtype=np.float64)
+    ea_pxd.evoatmosphere_get_reaction_rate_wrapper(
+      self._ptr, &reaction, &capacity, &kind, &falloff, <double *>params.data,
+      &n, <int *>ids.data, <double *>efficiencies.data, err
+    )
+    if len(err.strip()) > 0:
+      raise PhotoException(err.decode("utf-8").strip())
+
+    if kind == 1:
+      return ElementaryRate(*params[:3])
+    names = self.dat.species_names if n else []
+    collider_params = dict(default_efficiency=params[10],
+                           efficiencies={names[i - 1]: value for i, value in zip(ids[:n], efficiencies[:n])})
+    if kind == 2:
+      return ThreeBodyRate(*params[:3], **collider_params)
+    troe_fields = {
+      FalloffType.TroeWithoutT2Falloff: ("A_T", "T1", "T3"),
+      FalloffType.TroeWithT2Falloff: ("A_T", "T1", "T2", "T3"),
+    }.get(falloff, ())
+    troe = {key: value for key, value in zip(("A_T", "T1", "T2", "T3"), params[6:10])
+            if key in troe_fields}
+    return FalloffRate(FalloffType(falloff), *params[:6], **troe, **collider_params)
+
+  def update_reaction_rate(self, index, rate):
+    """Update the numeric parameters of an existing forward reaction.
+
+    Thermochemically derived reverse rates follow the updated forward rate.
+    Rate edits are model configuration and are outside atmospheric snapshots.
+
+    Parameters
+    ----------
+    index : int
+        Zero-based index into ``self.dat.reaction_equations``.
+    rate : ElementaryRate or ThreeBodyRate or FalloffRate
+        Replacement parameters matching the reaction's existing rate type,
+        falloff formula, and collider species list. Omitted collider or Troe
+        parameters retain their current values.
+
+    Raises
+    ------
+    PhotoException
+        If a stepper is active, the index or parameters are invalid, or the
+        replacement changes the structure of the rate law.
+    TypeError
+        If ``rate`` is not a supported rate object.
+    """
+    cdef int reaction = PyNumber_Index(index) + 1
+    cdef int kind, falloff = 0
+    cdef int n = -1
+    cdef int capacity = 0
+    cdef bint has_colliders = False
+    cdef bool supplied[5]
+    cdef char err[ERR_LEN+1]
+    cdef ndarray params = np.zeros(11, dtype=np.float64)
+    cdef ndarray ids = np.empty(0, dtype=np.intc)
+    cdef ndarray efficiencies = np.empty(0, dtype=np.float64)
+
+    for j in range(5):
+      supplied[j] = False
+    if type(rate) is ElementaryRate:
+      kind = 1
+      params[:3] = (rate.A, rate.b, rate.Ea)
+    elif type(rate) is ThreeBodyRate:
+      kind = 2
+      has_colliders = True
+      params[:3] = (rate.A, rate.b, rate.Ea)
+    elif type(rate) is FalloffRate:
+      kind = 3
+      has_colliders = True
+      falloff = PyNumber_Index(rate.falloff_type)
+      params[:6] = (rate.A0, rate.b0, rate.Ea0, rate.Ainf, rate.binf, rate.Eainf)
+      for j, value in enumerate((rate.A_T, rate.T1, rate.T2, rate.T3)):
+        if value is not None:
+          supplied[j] = True
+          params[6 + j] = value
+    else:
+      raise TypeError("rate must be an ElementaryRate, ThreeBodyRate, or FalloffRate.")
+
+    if has_colliders:
+      if rate.default_efficiency is not None:
+        supplied[4] = True
+        params[10] = rate.default_efficiency
+      if rate.efficiencies is not None:
+        indices = {name: i for i, name in enumerate(self.dat.species_names, 1)}
+        ids = np.asarray([indices.get(name, 0) for name in rate.efficiencies], dtype=np.intc)
+        efficiencies = np.asarray(list(rate.efficiencies.values()), dtype=np.float64)
+        n = capacity = len(ids)
+
+    ea_pxd.evoatmosphere_update_reaction_rate_wrapper(
+      self._ptr, &reaction, &capacity, &kind, &falloff, <double *>params.data,
+      supplied, &n, <int *>ids.data, <double *>efficiencies.data, err
+    )
+    if len(err.strip()) > 0:
+      raise PhotoException(err.decode("utf-8").strip())
+
   def set_reaction_rate_multiplier(self, index, double multiplier):
     """Set the multiplier on the effective rate of a forward non-photolysis reaction.
 
