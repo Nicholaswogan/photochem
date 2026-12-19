@@ -235,4 +235,4 @@ print(f"Initial solve: {cpl.solver.niterations} iterations, {elapsed:.1f} s")
 print(f"Restart:       {cpl2.solver.niterations} iterations, {restart_elapsed:.1f} s")
 
 # %% [markdown]
-# This tutorial generated the coupled model's input files, built an initial guess from a single climate solve, interated climate and chemistry to steady state, and restarted from that steady state.
+# This tutorial generated the coupled model's input files, built an initial guess from a single climate solve, iterated climate and chemistry to steady state, and restarted from that steady state.
