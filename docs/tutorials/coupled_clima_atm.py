@@ -49,7 +49,7 @@ zahnle_rx_and_thermo_files(
 )
 
 # %% [markdown]
-# **Settings file:** We use the settings file `coupled_clima_atm/mechanism_coupled.yaml`, which is based on the modern-Earth calculation of [Wogan et al. (2025)](https://doi.org/10.3847/PSJ/ae0e1c). It specifies the planet's mass and radius, boundary conditions, and other parameters.
+# **Settings file:** We use the settings file `coupled_clima_atm/settings_coupled.yaml`, which is based on the modern-Earth calculation of [Wogan et al. (2025)](https://doi.org/10.3847/PSJ/ae0e1c). It specifies the planet's mass and radius, boundary conditions, and other parameters.
 #
 # **Stellar flux file:** To generate a stellar-flux file, we use the `solar_spectrum` routine. It starts from the packaged Thuillier et al. (2004) ATLAS-1 solar reference spectrum, extends it to long wavelengths with a solar blackbody, and rebins it to a resolution appropriate for Photochem.
 
