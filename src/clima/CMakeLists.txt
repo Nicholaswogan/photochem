@@ -19,6 +19,10 @@ set(CLIMA_RADTRAN_SOURCES
   clima_radtran.f90)
 
 set(CLIMA_ADIABAT_SOURCES
+  rce/clima_rce_thermo.f90
+  rce/clima_rce_profile.f90
+  rce/clima_rce_solver.f90
+  rce/clima_adiabat_stepper.f90
   clima_adiabat_general.f90
   clima_adiabat_rc.f90
   clima_adiabat_solve.f90

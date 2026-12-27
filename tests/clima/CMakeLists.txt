@@ -1,4 +1,4 @@
-set(CLIMA_TESTS test_radtran test_adiabat)
+set(CLIMA_TESTS test_radtran test_adiabat test_rce)
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 configure_file(

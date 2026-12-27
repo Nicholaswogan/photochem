@@ -1,6 +1,7 @@
 module clima_adiabat
   use clima_const, only: dp, s_str_len
   use clima_types, only: Species
+  use clima_rce_solver, only: RCEStepper, RCEOptions, RCEResult
   use clima_radtran, only: Radtran
   use linear_interpolation_module, only: linear_interp_1d
   use clima_eqns, only: ocean_solubility_fcn, temp_dependent_albedo_fcn
@@ -24,6 +25,8 @@ module clima_adiabat
   !! the order in `species_names`; arrays indexed by particle use
   !! `particle_names`. Atmospheric profiles run from the surface upward.
   type :: AdiabatClimate
+    type(RCEStepper), allocatable, private :: stepper
+    type(RCEResult) :: rce_result
 
     ! settings and free parameters
     integer :: nz !! Number of physical atmospheric layers.
@@ -218,6 +221,11 @@ module clima_adiabat
     procedure :: surface_temperature_bg_gas => AdiabatClimate_surface_temperature_bg_gas
     ! Routines for full radiative convective equilibrium
     procedure, private :: make_profile_rc => AdiabatClimate_make_profile_rc
+    procedure :: initialize_stepper
+    procedure :: step
+    procedure :: destroy_stepper
+    procedure :: solve_rce
+    procedure :: stepper_active
     procedure :: RCE => AdiabatClimate_RCE
     ! Utilities
     procedure, private :: interpolate_particles => AdiabatClimate_interpolate_particles
@@ -239,6 +247,39 @@ module clima_adiabat
   end interface
 
   interface
+    module subroutine initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, err, options)
+      class(AdiabatClimate), intent(inout) :: self
+      real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
+      character(:), allocatable, intent(out) :: err
+      type(RCEOptions), optional, intent(in) :: options
+    end subroutine
+
+    module subroutine step(self, err)
+      class(AdiabatClimate), intent(inout) :: self
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    module subroutine destroy_stepper(self)
+      class(AdiabatClimate), intent(inout) :: self
+    end subroutine
+
+    module logical function stepper_active(self)
+      class(AdiabatClimate), intent(in) :: self
+    end function
+
+    module subroutine solve_rce(self, P_i_surf, T_surf_guess, T_guess, err, options)
+      class(AdiabatClimate), intent(inout) :: self
+      real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
+      character(:), allocatable, intent(out) :: err
+      type(RCEOptions), optional, intent(in) :: options
+    end subroutine
+
+    module subroutine AdiabatClimate_set_convecting_zones(self, convecting_with_below, err)
+      class(AdiabatClimate), intent(inout) :: self
+      logical, intent(in) :: convecting_with_below(:)
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
     module subroutine AdiabatClimate_make_profile_rc(self, P_i_surf, T_in, err)
       class(AdiabatClimate), intent(inout) :: self
       real(dp), intent(in) :: P_i_surf(:) !! Surface partial pressures (dyn/cm^2).

@@ -821,7 +821,7 @@ contains
 
   end subroutine
 
-  subroutine AdiabatClimate_set_convecting_zones(self, convecting_with_below, err)
+  module subroutine AdiabatClimate_set_convecting_zones(self, convecting_with_below, err)
     class(AdiabatClimate), intent(inout) :: self
     !> Length nz. States whether the layer below is convecting
     !> with the current layer. `convecting(1)` determines whether

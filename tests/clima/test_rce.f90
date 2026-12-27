@@ -1,0 +1,139 @@
+program test_rce
+  use clima, only: dp, AdiabatClimate
+  use clima_test_paths, only: fixture_file, data_dir
+  use clima_rce_thermo, only: lift_parcel
+  use clima_rce_profile, only: RCEColumn, reconstruct
+  use clima_rce_solver, only: storage_column, solve_face
+  use clima_const, only: Rgas
+  use clima_eqns, only: heat_capacity_eval
+  implicit none
+  type(AdiabatClimate) :: c
+  type(RCEColumn) :: col
+  character(:), allocatable :: err
+  real(dp) :: x(7),g(7),budget(7),p,t,path(50),cp,beta(2),r,h,y(9),guess(9)
+  logical :: good
+  integer :: j
+
+  c=AdiabatClimate(fixture_file('species.yaml'),fixture_file('settings_rce.yaml'), &
+                   fixture_file('sun.txt'),data_dir,err=err)
+  if (allocated(err)) error stop err
+  h=1.e-6_dp
+  x=0
+  x(3)=1
+  t=300
+  p=1.e6_dp
+  call heat_capacity_eval(c%sp%g(3)%thermo,t,good,cp)
+  if (.not.good) error stop 'fixture heat capacity'
+  call lift_parcel(c%sp,c%RH,p,t,x,p*exp(-h),path(:1),g,good)
+  if (.not.good) error stop 'dry lift'
+  if (abs(log(t/path(1))/h-Rgas*1.e-7_dp/cp)>1.e-6_dp) error stop 'dry slope'
+
+  ! Saturated steam must remain on the saturation curve, including
+  ! across the freezing point. No dry gas is available for normalization.
+  x=0
+  x(1)=1
+  p=c%sp%g(1)%sat%sat_pressure(t)
+  call lift_parcel(c%sp,c%RH,p,t,x,p/10,path,g,good)
+  if (.not.good) error stop 'pure steam'
+  if (abs(c%sp%g(1)%sat%sat_pressure(path(50))*10/p-1)>1.e-7_dp) error stop 'pure saturation'
+
+  ! Graham zero-dry limit for two saturated vapors.
+  t=200
+  do j=1,2
+    associate(s=>c%sp%g(j)%sat)
+      x(j)=s%sat_pressure(t)
+      beta(j)=s%latent_heat(t)*s%mu/(Rgas*t)
+    end associate
+  enddo
+  p=sum(x)
+  x=x/p
+  r=1/dot_product(x(:2),beta)
+  call lift_parcel(c%sp,c%RH,p,t,x,p*exp(-h),path(:1),g,good)
+  if (.not.good) error stop 'two wet vapors'
+  if (abs(log(t/path(1))/h-r)>1.e-6_dp) error stop 'two vapor slope'
+  if (abs(sum(g)-1)>1.e-12_dp.or.minval(g)<0) error stop 'mole balance'
+
+  ! An initial dry predictor crosses the steep critical fit in this
+  ! ocean case. Its implicit saturated solution stays above 647 K.
+  t=647.01322225080276_dp
+  h=0.00983495944941324_dp
+  p=207589932.14533874_dp
+  x=0
+  x(1)=.99522995534817171_dp
+  x(3)=1-x(1)
+  call lift_parcel(c%sp,c%RH,p*exp(h),t,x,p,path(:1),g,good)
+  if (.not.good) error stop 'critical transition failed'
+  if (path(1)<=647.or.path(1)>=t) error stop 'critical temperature'
+  if (abs(c%sp%g(1)%sat%sat_pressure(path(1))/p-g(1))>1.e-10_dp) error stop 'critical saturation'
+
+  budget=0
+  budget(:3)=[270.e6_dp,5.e6_dp,1.e6_dp]
+  y=0
+  y(1)=260
+  y(4)=15
+  call reconstruct(c%sp,c%RH,budget,100._dp,.01_dp,y,col,.false.,good)
+  if (.not.good) error stop 'reconstruct'
+  guess=col%t
+  call reconstruct(c%sp,c%RH,budget,100._dp,.01_dp,guess,col,.true.,good)
+  if (.not.good.or.maxval(abs(guess-y))>1.e-9_dp) error stop 'gap round trip'
+  if (maxval(abs(sum(col%x,dim=1)-1))>1.e-12_dp) error stop 'column normalization'
+  if (maxval(abs(budget-col%condensed-col%p(1)*col%x(:,1)))>1.e-6_dp) error stop 'surface budget'
+  call test_faces()
+
+  ! The public entry points exercise the same implicit step. A nearly
+  ! pure, fully convective column needs only a surface derivative.
+  block
+    real(dp) :: initial(c%nz),final(c%nz)
+    integer :: steps
+    c%P_top=100
+    c%rad%photon_scale_factor=1.02_dp
+    budget=0
+    budget(1)=1.e7_dp
+    budget(3)=100
+    initial=190
+    call c%initialize_stepper(budget,260._dp,initial,err)
+    if (allocated(err)) error stop err
+    do while (c%rce_result%status=='running')
+      call c%step(err)
+      if (allocated(err)) error stop err
+    enddo
+    if (.not.c%rce_result%converged.or.abs(c%T_surf-263.91_dp)>.05_dp) error stop 'cold branch'
+    final=c%T
+    steps=c%rce_result%steps
+    if (c%rce_result%radiation_calls/=1+2*steps) error stop 'unneeded derivatives'
+    call c%destroy_stepper()
+    call c%solve_rce(budget,260._dp,initial,err)
+    if (allocated(err)) error stop err
+    if (c%stepper_active().or.c%rce_result%steps/=steps) error stop 'stepper lifetime'
+    if (maxval(abs(c%T-final))>1.e-9_dp) error stop 'mismatched trajectories'
+  end block
+
+contains
+  subroutine test_faces()
+    real(dp) :: state(3),flux(3),a(3,3),mass(3,3),z(3),w(3),storage(3)
+    logical :: free(3),change(3),orientation,ok
+    call storage_column(1,[2._dp,3._dp,1._dp],[1._dp,-2._dp,3._dp],storage)
+    if (any(storage/=[8._dp,2._dp,5._dp])) error stop 'block storage'
+    ! W = (gap1-3, gap2+2, 301-Ts). Both constraints must switch.
+    state=[300._dp,0._dp,1._dp]
+    flux=[-3._dp,3._dp,1._dp]
+    a=0
+    a(1,2)=1
+    a(2,3)=1
+    a(3,1)=-1
+    mass=0
+    free=state>0
+    call solve_face(state,flux,a,mass,1._dp,free,z,w,change,orientation,ok)
+    if (.not.ok.or.any(change.neqv.[.false.,.true.,.true.])) error stop 'pivot'
+    free=free.neqv.change
+    call solve_face(state,flux,a,mass,1._dp,free,z,w,change,orientation,ok)
+    if (.not.ok.or.any(change).or..not.orientation) error stop 'valid face'
+    if (any(z/=[301._dp,3._dp,0._dp]).or.any(w/=[0._dp,2._dp,0._dp])) error stop 'solution'
+    a(3,1)=1
+    call solve_face(state,flux,a,mass,1._dp,free,z,w,change,orientation,ok)
+    if (.not.ok.or.orientation) error stop 'reversed orientation'
+    a(3,1)=0
+    call solve_face(state,flux,a,mass,1._dp,free,z,w,change,orientation,ok)
+    if (ok) error stop 'singular face'
+  end subroutine
+end program
