@@ -9,7 +9,6 @@ module clima_radtran
   implicit none
   private
 
-  public :: check_radiation_inputs
   public :: ClimaRadtranWrk ! Work type that holds results
   public :: Radtran ! IR and solar radiative transfer
   public :: TAU_MODE_DZ, TAU_MODE_DLOG10P
@@ -81,6 +80,7 @@ module clima_radtran
     
   contains
     procedure :: radiate => Radtran_radiate
+    procedure, private :: check_radiation_inputs
     procedure :: stage_radiation
     procedure :: publish_radiation
     procedure :: TOA_fluxes => Radtran_TOA_fluxes
@@ -209,6 +209,10 @@ contains
       err = '"nz" cannot be less than 1.'
       return
     endif
+    if (num_zenith_angles < 1) then
+      err = 'At least one solar zenith angle is required'
+      return
+    endif
     
     rad%ng = size(species_names)
     rad%species_names = species_names
@@ -330,7 +334,7 @@ contains
       if (.not.allocated(err)) call self%publish_radiation()
       return
     endif
-    call check_radiation_inputs(self%nz, self%ng, self%np, T, P, densities, dz, pdensities, radii, err)
+    call self%check_radiation_inputs(T, P, densities, dz, pdensities, radii, err)
     if (allocated(err)) return
 
     if (compute_opacity_) then
@@ -489,11 +493,11 @@ contains
 
   end function
 
-  !> Multiply the current shortwave flux results by a dimensionless factor.
+  !> Apply a dimensionless factor to the shortwave fluxes and update f_total.
   !!
-  !! This operates on the most recently computed `wrk_sol` values and updates
-  !! `f_total`; it does not change the input stellar spectrum or
-  !! `photon_scale_factor`.
+  !! Layer adding scales from the last unscaled solar solution on every call.
+  !! The legacy backend compounds successive factors. Neither changes the
+  !! stellar input, photon_scale_factor or the mean photon intensity.
   subroutine Radtran_apply_radiation_enhancement(self, rad_enhancement)
     class(Radtran), target, intent(inout) :: self
     real(dp), intent(in) :: rad_enhancement !! Dimensionless shortwave-flux multiplier.
@@ -514,8 +518,8 @@ contains
   !!! Utilities !!!
   !!!!!!!!!!!!!!!!!
 
-  subroutine check_radiation_inputs(nz, ng, np, T, P, densities, dz, pdensities, radii, err)
-    integer, intent(in) :: nz, ng, np
+  subroutine check_radiation_inputs(self, T, P, densities, dz, pdensities, radii, err)
+    class(Radtran), intent(in) :: self
     real(dp), intent(in) :: T(:)
     real(dp), intent(in) :: P(:)
     real(dp), intent(in) :: densities(:,:)
@@ -528,17 +532,17 @@ contains
       err = 'Both pdensities and radii must be arguments.'
       return
     endif
-    if (np > 0) then
+    if (self%np > 0) then
       if (.not. present(radii)) then
         err = 'The model contains particles but "pdensities" and "radii" are not arguments.'
         return
       endif
     endif
     
-    call check_dimensions(nz, ng, T, P, densities, dz, err)
+    call check_dimensions(self%nz, self%ng, T, P, densities, dz, err)
     if (allocated(err)) return
     if (present(radii)) then
-      call check_dimensions_p(nz, np, pdensities, radii, err)
+      call check_dimensions_p(self%nz, self%np, pdensities, radii, err)
       if (allocated(err)) return
     endif
 

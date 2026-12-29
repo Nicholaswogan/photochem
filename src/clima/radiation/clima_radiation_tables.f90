@@ -145,6 +145,10 @@ contains
       knots(:2) = [0._dp,1._dp]
       n = 2
     endif
+    if (.not.valid_axis(knots(:n))) then
+      err = 'Invalid continuum temperature grid'
+      return
+    endif
     model%temperature = knots(:n)
     allocate(model%absorption(nc+merge(2,0,allocated(op%cont)),n,op%nw))
     do i = 1,nc
@@ -193,6 +197,10 @@ contains
       associate(p => model%particles(i), src => op%part(i))
         p%particle = src%p_ind
         p%radius = src%radii
+        if (.not.valid_axis(p%radius)) then
+          err = 'Invalid particle radius grid'
+          return
+        endif
         allocate(p%values(3,size(p%radius),op%nw))
         do l = 1,op%nw
           do j = 1,size(p%radius)

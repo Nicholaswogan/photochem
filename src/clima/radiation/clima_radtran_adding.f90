@@ -14,13 +14,22 @@ contains
       err = 'Staged radiation requires the new backend'
       return
     endif
-    call check_radiation_inputs(self%nz,self%ng,self%np,temperature,pressure,density,dz,pdensities,radii,err)
+    call self%check_radiation_inputs(temperature,pressure,density,dz,pdensities,radii,err)
     if (allocated(err)) return
     if (.not.ieee_is_finite(ts) .or. ts <= 0 .or. any(.not.ieee_is_finite(temperature)) .or. any(temperature <= 0)) then
       err = 'Radiation requires positive finite temperatures'
       return
     endif
+    if (size(self%surface_emissivity) /= self%ir%nw .or. .not.ieee_is_finite(self%ir_tau_min) .or. self%ir_tau_min < 0) then
+      err = 'Expected one emissivity per thermal band and a nonnegative ir_tau_min'
+      return
+    endif
     if (compute_solar) then
+      if (size(self%surface_albedo) /= self%sol%nw .or. size(self%photons_sol) /= self%sol%nw .or. &
+          size(self%zenith_u) == 0 .or. size(self%zenith_u) /= size(self%zenith_weights)) then
+        err = 'Inconsistent dimensions for solar radiation inputs'
+        return
+      endif
       if (any(.not.ieee_is_finite(self%zenith_u)) .or. any(self%zenith_u <= 0) .or. any(self%zenith_u > 1)) then
         err = 'Solar zenith cosines must be in (0,1]'
         return

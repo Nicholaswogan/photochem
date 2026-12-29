@@ -85,7 +85,8 @@ module clima_adiabat
     integer :: nz_r
     ! Work space for radiative transfer
     real(dp), allocatable :: T_r(:)
-    real(dp), allocatable :: P_r(:)
+    real(dp), allocatable :: P_r(:) !! Pressure on the RT grid (dyn/cm^2).
+    real(dp), allocatable, private :: P_bar_r(:) ! Radtran input, reused during Jacobian evaluations.
     real(dp), allocatable :: densities_r(:,:)
     real(dp), allocatable :: dz_r(:)
     real(dp), allocatable :: scale_height_r(:) !! Hydrostatic pressure scale height on the RT grid (cm).
@@ -456,6 +457,7 @@ contains
       c%nz_r = c%nz
     endif
     allocate(c%scale_height_r(c%nz_r), c%scale_height(c%nz))
+    allocate(c%P_bar_r(c%nz_r))
     allocate(c%T_r(c%nz_r),c%P_r(c%nz_r),c%densities_r(c%nz_r,c%sp%ng),c%dz_r(c%nz_r))
     allocate(c%pdensities_r(c%nz_r,c%sp%np),c%pradii_r(c%nz_r,c%sp%np))
     ! Make radiative transfer with list of species, from species file
@@ -905,6 +907,7 @@ contains
       self%dz_r = self%dz
       self%scale_height_r = self%scale_height
     endif
+    self%P_bar_r(:) = self%P_r/1.e6_dp
 
   end subroutine
   
@@ -922,7 +925,7 @@ contains
     call self%copy_atm_to_radiative_grid()
     stride = merge(2,1,self%double_radiative_grid)
     if (allocated(self%rad%adding)) then
-      call self%rad%stage_radiation(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
+      call self%rad%stage_radiation(self%T_surf,self%T_r,self%P_bar_r,self%densities_r,self%dz_r, &
         self%pdensities_r,self%pradii_r,self%scale_height_r,compute_solar,compute_opacity,err)
       if (allocated(err)) return
       associate(a => self%rad%adding)
@@ -939,7 +942,7 @@ contains
         call self%rad%publish_radiation()
       end associate
     else
-      call self%rad%radiate(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
+      call self%rad%radiate(self%T_surf,self%T_r,self%P_bar_r,self%densities_r,self%dz_r, &
         self%pdensities_r,self%pradii_r,compute_solar,compute_opacity,self%scale_height_r,err)
       if (allocated(err)) return
       if (self%tidally_locked_dayside .and. compute_solar) then
@@ -971,7 +974,7 @@ contains
     
     ! Do radiative transfer
     call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
+    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_bar_r, self%densities_r, self%dz_r, &
                              self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
                              scale_height=self%scale_height_r, err=err)
     if (allocated(err)) return
@@ -998,7 +1001,7 @@ contains
     
     ! Do radiative transfer
     call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
+    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_bar_r, self%densities_r, self%dz_r, &
                              self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
                              scale_height=self%scale_height_r, err=err)
     if (allocated(err)) return
@@ -1028,7 +1031,7 @@ contains
     
     ! Do radiative transfer
     call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
+    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_bar_r, self%densities_r, self%dz_r, &
                              self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
                              scale_height=self%scale_height_r, err=err)
     if (allocated(err)) return
@@ -1056,7 +1059,7 @@ contains
     
     ! Do radiative transfer
     call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(self%T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
+    call self%rad%TOA_fluxes(self%T_surf, self%T_r, self%P_bar_r, self%densities_r, self%dz_r, &
                              self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
                              scale_height=self%scale_height_r, err=err)
     if (allocated(err)) return

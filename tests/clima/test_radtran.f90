@@ -121,6 +121,10 @@ contains
     use ieee_arithmetic, only: ieee_is_finite
     type(ClimaRadtranWrk), intent(in) :: reference, actual
     real(dp) :: differences(6)
+    if (any(.not.ieee_is_finite(actual%fup_a)) .or. any(.not.ieee_is_finite(actual%fdn_a)) .or. &
+        any(.not.ieee_is_finite(actual%amean)) .or. any(.not.ieee_is_finite(actual%tau_band))) then
+      error stop 'Nonfinite radiation spectrum'
+    endif
     differences = [maxval(abs(reference%fup_n-actual%fup_n)), maxval(abs(reference%fdn_n-actual%fdn_n)), &
       maxval(abs(reference%fup_a-actual%fup_a))/maxval(abs(reference%fup_a)), &
       maxval(abs(reference%fdn_a-actual%fdn_a))/maxval(abs(reference%fdn_a)), &
@@ -255,6 +259,38 @@ contains
       endif
 
       call rad%unset_custom_optical_properties()
+    end block
+
+    ! Exercise a real aerosol table at non-tabulated radii, ozone above
+    ! its last temperature knot, and the diffusion lower boundary.
+    block
+      use clima_types, only: ClimaSettings
+      type(ClimaSettings) :: settings
+      settings = ClimaSettings(fixture_file('settings_radtran.yaml'),err)
+      call check_error(err)
+      allocate(settings%op%particle_xs(1))
+      settings%op%particle_xs(1)%name = 'HCaer1'
+      settings%op%particle_xs(1)%dat = 'khare1984'
+      rad = Radtran(settings%gases,settings%particles,settings,fixture_file('sun.txt'), &
+                    2,surface_albedo,nz,data_dir,err)
+      call check_error(err)
+      other = Radtran(settings%gases,settings%particles,settings,fixture_file('sun.txt'), &
+                      2,surface_albedo,nz,data_dir,radiation_backend='new',err=err)
+      call check_error(err)
+      rad%has_hard_surface = .false.
+      other%has_hard_surface = .false.
+      radii(:,1) = [(1.35e-5_dp + 1.e-6_dp*i/nz,i=1,nz)]
+      pdensities = 50
+      T = T + 1000
+      call rad%radiate(T(1)+1,T,P,densities,dz,pdensities,radii,err=err)
+      call check_error(err)
+      call other%radiate(T(1)+1,T,P,densities,dz,pdensities,radii,err=err)
+      call check_error(err)
+      call compare_channels(rad%wrk_ir,other%wrk_ir)
+      call compare_channels(rad%wrk_sol,other%wrk_sol)
+      radii(1,1) = -1
+      call other%radiate(T(1),T,P,densities,dz,pdensities,radii,err=err)
+      if (.not.allocated(err)) error stop 'Invalid particle radius was accepted'
     end block
 
   end subroutine
