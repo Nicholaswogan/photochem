@@ -9,3 +9,6 @@ set_target_properties(clima_legacy PROPERTIES
   Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modules")
 target_include_directories(clima_legacy PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/modules")
 target_link_libraries(clima_legacy PUBLIC clima)
+
+target_sources(clima_test_radtran PRIVATE test_radtran_equivalence.f90)
+target_link_libraries(clima_test_radtran clima_legacy)

@@ -25,22 +25,20 @@ end subroutine
 !!! subroutine wrappers  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-subroutine adiabatclimate_create_wrapper(ptr, species_file, &
-                                  settings_file, flux_file, data_dir, double_radiative_grid, err) bind(c)
+subroutine adiabatclimate_create(ptr, species_file, &
+                             settings_file, flux_file, data_dir, err) bind(c)
   use clima, only: AdiabatClimate
   type(c_ptr), value, intent(in) :: ptr
   character(kind=c_char), intent(in) :: species_file(*)
   character(kind=c_char), intent(in) :: settings_file(*)
   character(kind=c_char), intent(in) :: flux_file(*)
   character(kind=c_char), intent(in) :: data_dir(*)
-  logical(c_bool), optional, intent(in) :: double_radiative_grid
   character(kind=c_char), intent(out) :: err(err_len+1)
   
   character(len=:), allocatable :: species_file_f
   character(len=:), allocatable :: settings_file_f
   character(len=:), allocatable :: flux_file_f
   character(len=:), allocatable :: data_dir_f
-  logical :: double_radiative_grid_f
   character(:), allocatable :: err_f
   type(AdiabatClimate), pointer :: c
   
@@ -50,7 +48,6 @@ subroutine adiabatclimate_create_wrapper(ptr, species_file, &
   allocate(character(len=len_cstring(settings_file))::settings_file_f)
   allocate(character(len=len_cstring(flux_file))::flux_file_f)
   allocate(character(len=len_cstring(data_dir))::data_dir_f)
-  double_radiative_grid_f = double_radiative_grid
   
   call copy_string_ctof(species_file, species_file_f)
   call copy_string_ctof(settings_file, settings_file_f)
@@ -61,7 +58,6 @@ subroutine adiabatclimate_create_wrapper(ptr, species_file, &
                      settings_file_f, &
                      flux_file_f, &
                      data_dir_f, &
-                     double_radiative_grid_f, &
                      err_f)
   
   err(1) = c_null_char
@@ -1320,6 +1316,25 @@ subroutine adiabatclimate_p_get(ptr, dim1, arr) bind(c)
   type(AdiabatClimate), pointer :: c
   call c_f_pointer(ptr, c)
   arr = c%P
+end subroutine
+
+subroutine adiabatclimate_p_edges_get_size(ptr, dim1) bind(c)
+  use clima, only: AdiabatClimate
+  type(c_ptr), value, intent(in) :: ptr
+  integer(c_int), intent(out) :: dim1
+  type(AdiabatClimate), pointer :: c
+  call c_f_pointer(ptr, c)
+  dim1 = size(c%P_edges,1)
+end subroutine
+
+subroutine adiabatclimate_p_edges_get(ptr, dim1, arr) bind(c)
+  use clima, only: AdiabatClimate
+  type(c_ptr), value, intent(in) :: ptr
+  integer(c_int), intent(in) :: dim1
+  real(c_double), intent(out) :: arr(dim1)
+  type(AdiabatClimate), pointer :: c
+  call c_f_pointer(ptr, c)
+  arr = c%P_edges
 end subroutine
 
 subroutine adiabatclimate_t_surf_get(ptr, val) bind(c)

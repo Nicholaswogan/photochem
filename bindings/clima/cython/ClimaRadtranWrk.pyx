@@ -1,22 +1,20 @@
 cimport ClimaRadtranWrk_pxd as rwrk_pxd
 
 cdef class ClimaRadtranWrk:
-  """Non-owning view of radiative-transfer results for one spectral channel.
+  """View of radiative-transfer results for one spectral channel.
 
   Vertical index 0 is the lower boundary and index ``nz`` is the
   top-of-atmosphere boundary. Spectral indices follow the corresponding
   ``RTChannel`` bins. Obtain this object from ``Radtran.wrk_ir`` or
-  ``Radtran.wrk_sol`` and keep the parent climate model alive while using it.
+  ``Radtran.wrk_sol`` on a Radtran object. The view retains its parent.
   Every property returns a copy.
   """
   cdef rwrk_pxd.ClimaRadtranWrk *_ptr
+  cdef object _owner
 
   def __init__(self):
-    pass
-  
-  def __dealloc__(self):
-    pass
-  
+    raise TypeError("Obtain ClimaRadtranWrk from AdiabatClimate.rad")
+
   property fup_a:
     """ndarray, shape (nz + 1, nw): Upward spectral flux at boundaries (mW/m^2/Hz)."""
     def __get__(self):

@@ -1,7 +1,7 @@
 ! RTChannel
 
 subroutine rtchannel_wavl_get_size(ptr, dim1) bind(c)
-  use clima_radtran_types, only: RTChannel
+  use clima_radtran, only: RTChannel
   type(c_ptr), value, intent(in) :: ptr
   integer(c_int), intent(out) :: dim1
   type(RTChannel), pointer :: rtc
@@ -10,7 +10,7 @@ subroutine rtchannel_wavl_get_size(ptr, dim1) bind(c)
 end subroutine
 
 subroutine rtchannel_wavl_get(ptr, dim1, arr) bind(c)
-  use clima_radtran_types, only: RTChannel
+  use clima_radtran, only: RTChannel
   type(c_ptr), value, intent(in) :: ptr
   integer(c_int), intent(in) :: dim1
   real(c_double), intent(out) :: arr(dim1)
@@ -20,7 +20,7 @@ subroutine rtchannel_wavl_get(ptr, dim1, arr) bind(c)
 end subroutine
 
 subroutine rtchannel_freq_get_size(ptr, dim1) bind(c)
-  use clima_radtran_types, only: RTChannel
+  use clima_radtran, only: RTChannel
   type(c_ptr), value, intent(in) :: ptr
   integer(c_int), intent(out) :: dim1
   type(RTChannel), pointer :: rtc
@@ -29,7 +29,7 @@ subroutine rtchannel_freq_get_size(ptr, dim1) bind(c)
 end subroutine
 
 subroutine rtchannel_freq_get(ptr, dim1, arr) bind(c)
-  use clima_radtran_types, only: RTChannel
+  use clima_radtran, only: RTChannel
   type(c_ptr), value, intent(in) :: ptr
   integer(c_int), intent(in) :: dim1
   real(c_double), intent(out) :: arr(dim1)

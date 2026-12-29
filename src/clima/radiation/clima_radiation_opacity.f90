@@ -79,10 +79,9 @@ contains
 
     nz = size(col%dz)
     if (any(.not.ieee_is_finite(col%pressure)) .or. any(col%pressure <= 0) .or. &
-        any(.not.ieee_is_finite(col%temperature)) .or. any(col%temperature <= 0) .or. &
         any(.not.ieee_is_finite(col%dz)) .or. any(col%dz < 0) .or. &
         any(.not.ieee_is_finite(col%density)) .or. any(col%density < 0)) then
-      err = 'Radiation requires positive pressure and temperature and nonnegative density and thickness'
+      err = 'Radiation requires positive pressure and nonnegative density and thickness'
       return
     endif
     if (associated(col%height)) then

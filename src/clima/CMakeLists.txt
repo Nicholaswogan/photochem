@@ -18,11 +18,7 @@ set(CLIMA_RADTRAN_SOURCES
   radiation/clima_radiation_opacity.f90
   radiation/clima_radiation_tables.f90
   radiation/clima_radiation_transfer.f90
-  clima_radtran_types.f90
-  clima_radtran_types_create.f90
-  clima_radtran_twostream.f90
-  clima_radtran_radiate.f90
-  clima_radtran.f90)
+  radiation/clima_radtran.f90)
 
 set(CLIMA_ADIABAT_SOURCES
   rce/clima_rce_thermo.f90

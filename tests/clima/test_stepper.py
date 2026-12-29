@@ -9,18 +9,18 @@ from photochem import clima
 HERE = Path(__file__).resolve().parent
 
 
-def model(double=True, layers=12):
+def model(layers=12):
     with TemporaryDirectory() as tmp:
         settings = Path(tmp) / "settings.yaml"
         settings.write_text((HERE / "settings_rce.yaml").read_text().replace(
             "number-of-layers: 50", f"number-of-layers: {layers}"))
         c = clima.AdiabatClimate(str(HERE / "species.yaml"), str(settings),
-                                 str(HERE / "sun.txt"), double_radiative_grid=double)
+                                 str(HERE / "sun.txt"))
     c.P_top = 100.0
     return c
 
 
-def check_column(c, result, stride):
+def check_column(c, result):
     np.testing.assert_allclose(c.f_i.sum(axis=1), 1., atol=1e-12, rtol=0)
     assert sum(result.rejections.values()) == result.rejected
     assert result.max_constraint_iterations <= result.linear_solves
@@ -30,7 +30,9 @@ def check_column(c, result, stride):
     np.testing.assert_array_equal(result.temperature_gap == 0, c.convecting_with_below)
     lw, sw = c.rad.wrk_ir, c.rad.wrk_sol
     flux = (sw.fdn_n - sw.fup_n + lw.fdn_n - lw.fup_n + c.surface_heat_flow) * 1e-3
-    flux = flux[:stride * len(c.T) + 1:stride]
+    assert flux.shape == c.P_edges.shape == (len(c.T) + 1,)
+    assert c.P_edges[0] == c.P_surf and c.P_edges[-1] == c.P_top
+    assert np.all(c.P_edges[:-1] > c.P) and np.all(c.P > c.P_edges[1:])
     np.testing.assert_allclose(result.top_imbalance, flux[-1], atol=1e-10)
     expected = max(abs(flux[-1]), -min(flux),
                    np.max(abs(flux[:-1][~c.convecting_with_below]), initial=0.))
@@ -75,7 +77,7 @@ def test_stepper():
         r = c.rce_result
         assert isinstance(r, clima.RCEResult)
         assert r.pseudo_time == previous + r.dt and r.dt > 0
-        check_column(c, r, 2)
+        check_column(c, r)
     assert r.converged and before.running and before.steps == 0
     assert c.stepper_active()
     with np.testing.assert_raises(clima.ClimaException):
@@ -108,7 +110,7 @@ def test_stepper():
     assert result.rejections['temperature_error'] > 0
     assert result.jacobian_columns == result.steps == 2
     assert result.dt == options.dt_initial * options.dt_growth * options.dt_reduction**result.rejected
-    check_column(c, result, 2)
+    check_column(c, result)
 
 
 def test_initial_temperature_gaps():
@@ -130,8 +132,8 @@ def test_initial_temperature_gaps():
     c.destroy_stepper()
 
 
-def test_limit_and_single_grid():
-    c = model(False)
+def test_step_limit():
+    c = model()
     c.surface_heat_flow = 1000.
     options = clima.RCEOptions(max_steps=1, max_temperature_change=1., dt_reduction=.5)
     p = [0., 1.e4, 1.e6, 0., 0., 0., 0.]
@@ -144,7 +146,7 @@ def test_limit_and_single_grid():
     assert result.dt == options.dt_initial * .5**result.rejected
     assert abs(c.T_surf - 300.) <= 1.
     assert not c.stepper_active()
-    check_column(c, result, 1)
+    check_column(c, result)
     options.max_steps = 0
     with np.testing.assert_raises(clima.ClimaException):
         c.solve_rce(p, 300., c.T, options=options)
@@ -164,7 +166,7 @@ def test_stalled_and_restart():
     assert result.status == 'stalled' and result.steps == 0 and result.pseudo_time == 0.
     assert not result.running and not result.converged
     np.testing.assert_array_equal(c.T, initial)
-    check_column(c, result, 2)
+    check_column(c, result)
     with np.testing.assert_raises(clima.ClimaException):
         c.step()
     c.destroy_stepper()
@@ -178,8 +180,8 @@ def test_two_vapors():
     p = [270.e6, 5.e6, 1.e6, 0., 0., 0., 0.]
     guess = np.maximum(150., 245. * (100. / 6.e6)**((np.arange(20) + .5)*.16/20))
     result = c.solve_rce(p, 245., guess)
-    assert result.converged and abs(c.T_surf - 251.023) < .05
-    check_column(c, result, 2)
+    assert result.converged and abs(c.T_surf - 274.005) < .05
+    check_column(c, result)
     # Simultaneous rainout reduces both vapor abundances relative to N2.
     ratios = c.f_i[:, :2] / c.f_i[:, 2:3]
     assert np.any(np.all(np.diff(ratios, axis=0) < -1.e-9, axis=1))
@@ -192,19 +194,19 @@ def test_repelling_branch():
     c.rad.photon_scale_factor = 1.02
     options = clima.RCEOptions(dt_initial=1.e15)
     p = [1.e7, 0., 100., 0., 0., 0., 0.]
-    for start, target in [(327.4, 263.924), (327.7, 419.138)]:
+    for start, target in [(321.0, 263.704), (321.25, 446.517)]:
         r = c.solve_rce(p, start, np.full(20, 150.), options=options)
         assert r.converged and r.rejections['orientation'] > 0
         assert r.max_constraint_iterations >= 1
         assert r.jacobian_columns >= r.steps
         assert abs(c.T_surf - target) < .05
-        check_column(c, r, 2)
+        check_column(c, r)
 
 
 if __name__ == '__main__':
     test_stepper()
     test_initial_temperature_gaps()
-    test_limit_and_single_grid()
+    test_step_limit()
     test_stalled_and_restart()
     test_two_vapors()
     test_repelling_branch()

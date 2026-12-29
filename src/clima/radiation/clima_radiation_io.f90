@@ -61,21 +61,27 @@ contains
     end associate
   end subroutine
 
-  subroutine vector(file, name, values, err, axis)
+  subroutine vector(file, name, values, err)
     type(TableFile), intent(in) :: file
     character(*), intent(in) :: name
     real(dp), allocatable, intent(out) :: values(:)
     character(:), allocatable, intent(out) :: err
-    logical, optional, intent(in) :: axis
     integer(HSIZE_T), allocatable :: dims(:)
     call dimensions(file,name,1,dims,err)
     if (allocated(err)) return
     allocate(values(dims(1)))
     call file%h%read(name,values)
     if (any(.not.ieee_is_finite(values))) err = file%h%filename//': nonfinite '//name
-    if (present(axis)) then
-      if (axis .and. .not.valid_axis(values)) err = file%h%filename//': expected increasing '//name
-    endif
+  end subroutine
+
+  subroutine read_axis(file, name, values, err)
+    type(TableFile), intent(in) :: file
+    character(*), intent(in) :: name
+    real(dp), allocatable, intent(out) :: values(:)
+    character(:), allocatable, intent(out) :: err
+    call vector(file,name,values,err)
+    if (allocated(err)) return
+    if (.not.valid_axis(values)) err = file%h%filename//': expected increasing '//name
   end subroutine
 
   subroutine matrix(file, name, rows, cols, values, err)
@@ -164,9 +170,9 @@ contains
     integer :: lo, hi
     channel%channel_type = kind
     if (kind == IRChannel) then
-      call vector(file,'ir_wavl',channel%wavl,err,axis=.true.)
+      call read_axis(file,'ir_wavl',channel%wavl,err)
     else
-      call vector(file,'sol_wavl',channel%wavl,err,axis=.true.)
+      call read_axis(file,'sol_wavl',channel%wavl,err)
     endif
     if (allocated(err)) return
     channel%wavl = channel%wavl*1.e3_dp
@@ -196,11 +202,11 @@ contains
     if (allocated(err)) return
     call vector(file,'weights',w,err)
     if (allocated(err)) return
-    call vector(file,'log10P',table%logp,err,axis=.true.)
+    call read_axis(file,'log10P',table%logp,err)
     if (allocated(err)) return
-    call vector(file,'T',table%temperature,err,axis=.true.)
+    call read_axis(file,'T',table%temperature,err)
     if (allocated(err)) return
-    call vector(file,'wavelengths',wavl,err,axis=.true.)
+    call read_axis(file,'wavelengths',wavl,err)
     if (allocated(err)) return
     wavl = wavl*1.e3_dp
     if (.not.allocated(edges)) then
@@ -230,15 +236,17 @@ contains
   ! prefix (e.g. ozone) clamps to its last knot in line_depth.
   subroutine group_grids(lines)
     type(LineTable), intent(inout) :: lines(:)
-    integer :: i, j, n
+    integer :: i, j, n, longest
     do i = 1,size(lines)
       lines(i)%grid = i
       n = size(lines(i)%temperature)
+      longest = n
       do j = 1,size(lines)
-        if (size(lines(j)%temperature) < size(lines(lines(i)%grid)%temperature)) cycle
+        if (size(lines(j)%temperature) < longest) cycle
         if (size(lines(j)%logp) /= size(lines(i)%logp)) cycle
         if (all(lines(j)%logp == lines(i)%logp) .and. all(lines(j)%temperature(:n) == lines(i)%temperature)) then
           lines(i)%grid = j
+          longest = size(lines(j)%temperature)
         endif
       enddo
     enddo
@@ -254,7 +262,7 @@ contains
     integer :: i
     call open_file(file,path,err)
     if (allocated(err)) return
-    call vector(file,'wavelengths',wavl,err,axis=.true.)
+    call read_axis(file,'wavelengths',wavl,err)
     if (allocated(err)) return
     wavl = wavl*1.e3_dp
     if (.not.file%h%exists(name)) then
@@ -271,7 +279,7 @@ contains
       allocate(table%temperature(0))
       values = reshape(xs,[1,size(xs)])
     else
-      call vector(file,'T',table%temperature,err,axis=.true.)
+      call read_axis(file,'T',table%temperature,err)
       if (allocated(err)) return
       call matrix(file,name,size(table%temperature),size(wavl),values,err)
       if (allocated(err)) return
@@ -330,7 +338,7 @@ contains
     real(dp), allocatable :: wavl(:), xs(:)
     call open_file(file,path,err)
     if (allocated(err)) return
-    call vector(file,'wavelengths',wavl,err,axis=.true.)
+    call read_axis(file,'wavelengths',wavl,err)
     if (allocated(err)) return
     call vector(file,'photoabsorption',xs,err)
     if (allocated(err)) return
@@ -354,9 +362,9 @@ contains
     integer :: k, i, n
     call open_file(file,path,err)
     if (allocated(err)) return
-    call vector(file,'wavelengths',wavl,err,axis=.true.)
+    call read_axis(file,'wavelengths',wavl,err)
     if (allocated(err)) return
-    call vector(file,'radii',table%radius,err,axis=.true.)
+    call read_axis(file,'radii',table%radius,err)
     if (allocated(err)) return
     table%radius = table%radius/1.e4_dp ! microns to cm
     n = size(table%radius)
@@ -598,6 +606,10 @@ contains
       return
     endif
     associate(op => settings%op)
+      if (.not.allocated(op%k_method)) then
+        err = 'Missing k-distributions in optical properties'
+        return
+      endif
       if (op%k_method /= 'RandomOverlapResortRebin') then
         err = 'Expected RandomOverlapResortRebin'
         return

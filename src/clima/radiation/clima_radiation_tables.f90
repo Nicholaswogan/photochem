@@ -2,9 +2,13 @@
 module clima_radiation_tables
   use ieee_arithmetic, only: ieee_is_finite
   use clima_const, only: dp
-  use iso_c_binding
   use clima_radiation_mixing, only: MixingPlan
   implicit none
+  private
+  public :: TAU_MODE_DZ, TAU_MODE_DLOG10P, SolarChannel, IRChannel, max_w0, max_gt, tau_min
+  public :: CustomOptics, ClimaRadtranWrk, RTChannel, LineTable, ParticleTable, RadiationModel
+  public :: Interval, locate, valid_axis, add_knots
+
   enum, bind(c)
     enumerator :: TAU_MODE_DZ = 1, TAU_MODE_DLOG10P = 2
   end enum

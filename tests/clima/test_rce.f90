@@ -100,7 +100,7 @@ program test_rce
       call c%step(err)
       if (allocated(err)) error stop err
     enddo
-    if (.not.c%rce_result%converged.or.abs(c%T_surf-263.91_dp)>.05_dp) error stop 'cold branch'
+    if (.not.c%rce_result%converged.or.abs(c%T_surf-263.699_dp)>.05_dp) error stop 'cold branch'
     final=c%T
     steps=c%rce_result%steps
     if (c%rce_result%radiation_calls/=1+2*steps) error stop 'unneeded derivatives'
