@@ -9,14 +9,14 @@ from photochem import clima
 HERE = Path(__file__).resolve().parent
 
 
-def model(double=True, layers=12, backend="legacy"):
+def model(double=None, layers=12, backend="legacy", grid=None):
     with TemporaryDirectory() as tmp:
         settings = Path(tmp) / "settings.yaml"
         settings.write_text((HERE / "settings_rce.yaml").read_text().replace(
             "number-of-layers: 50", f"number-of-layers: {layers}"))
         c = clima.AdiabatClimate(str(HERE / "species.yaml"), str(settings),
                                  str(HERE / "sun.txt"), double_radiative_grid=double,
-                                 radiation_backend=backend)
+                                 radiation_backend=backend, radiation_grid=grid)
     c.P_top = 100.0
     return c
 
@@ -139,6 +139,33 @@ def test_radiation_backend():
     new.destroy_stepper()
 
 
+def test_centered_grid():
+    with np.testing.assert_raises(clima.ClimaException):
+        model(grid="centered")
+    with np.testing.assert_raises(clima.ClimaException):
+        model(double=True, backend="new", grid="single")
+    with np.testing.assert_raises(clima.ClimaException):
+        model(backend="new", grid="unknown")
+
+    p = [0., 1.e4, 1.e6, 0., 0., 0., 0.]
+    centered = model(backend="new", grid="centered")
+    single = model(backend="new", grid="single")
+    for c in (centered, single):
+        c.initialize_stepper(p, 300., np.full(12, 220.))
+        assert c.rad.wrk_ir.fup_n.shape == (13,)
+        assert c.rad.wrk_sol.tau_band.shape[0] == 12
+        check_column(c, c.rce_result, 1)
+        c.destroy_stepper()
+    # Both use the same physical optics and solar geometry. Only the
+    # thermal source changes on switching from single to centered.
+    np.testing.assert_array_equal(centered.rad.wrk_ir.tau_band, single.rad.wrk_ir.tau_band)
+    np.testing.assert_array_equal(centered.rad.wrk_sol.fdn_n, single.rad.wrk_sol.fdn_n)
+    assert np.max(abs(centered.rad.wrk_ir.fup_n-single.rad.wrk_ir.fup_n)) > 1.
+    result = centered.solve_rce(p, 300., np.full(12, 220.))
+    assert result.converged
+    check_column(centered, result, 1)
+
+
 def test_initial_temperature_gaps():
     c = model()
     p = [0., 0., 1.e6, 0., 0., 0., 0.]  # Dry N2
@@ -232,6 +259,7 @@ def test_repelling_branch():
 if __name__ == '__main__':
     test_stepper()
     test_radiation_backend()
+    test_centered_grid()
     test_initial_temperature_gaps()
     test_limit_and_single_grid()
     test_stalled_and_restart()

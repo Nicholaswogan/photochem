@@ -27,6 +27,7 @@ module clima_radtran
     type(ClimaRadtranWrk) :: ir, solar
     real(dp), allocatable :: flux(:)
     logical :: has_opacity = .false., has_solar = .false.
+    logical :: centered = .false.
     real(dp) :: enhancement = 1._dp
   end type
 
@@ -126,7 +127,7 @@ contains
     real(dp), intent(in) :: surface_albedo
     character(:), allocatable, intent(out) :: err
     type(Radtran) :: rad
-    rad = create_Radtran_files(settings_f,star_f,num_zenith_angles,surface_albedo,nz,datadir,'legacy',err)
+    rad = create_Radtran_files(settings_f,star_f,num_zenith_angles,surface_albedo,nz,datadir,'legacy',err=err)
   end function
 
   function create_Radtran_2(species_names, particle_names, s, star_f, num_zenith_angles, &
@@ -139,7 +140,7 @@ contains
     character(:), allocatable, intent(out) :: err
     type(Radtran) :: rad
     rad = create_Radtran_settings(species_names,particle_names,s,star_f,num_zenith_angles, &
-                                  surface_albedo,nz,datadir,'legacy',err)
+                                  surface_albedo,nz,datadir,'legacy',err=err)
   end function
 
   !> Construct a radiative-transfer model from a Clima settings file.
@@ -147,9 +148,10 @@ contains
   !! The settings must define gas opacity information. Invalid files, missing
   !! data, and invalid dimensions are reported through `err`.
   function create_Radtran_files(settings_f, star_f, num_zenith_angles, surface_albedo, nz, datadir, &
-                                 radiation_backend, err) result(rad)
+                                 radiation_backend, centered, err) result(rad)
     use clima_types, only: ClimaSettings
     
+    logical, optional, intent(in) :: centered
     character(*), intent(in) :: settings_f, radiation_backend
     character(*), intent(in) :: star_f
     integer, intent(in) :: num_zenith_angles
@@ -173,7 +175,7 @@ contains
     if (.not. allocated(s%particles)) allocate(s%particles(0))
     
     rad = create_Radtran_settings(s%gases, s%particles, s, star_f, num_zenith_angles, surface_albedo, &
-                                  nz, datadir, radiation_backend, err)
+                                  nz, datadir, radiation_backend, centered, err)
     if (allocated(err)) return
     
   end function
@@ -181,7 +183,7 @@ contains
   !> Construct a radiative-transfer model from parsed settings and explicit
   !! gas and particle names.
   function create_Radtran_settings(species_names, particle_names, s, star_f, num_zenith_angles, &
-                                    surface_albedo, nz, datadir, radiation_backend, err) result(rad)
+                                    surface_albedo, nz, datadir, radiation_backend, centered, err) result(rad)
     use clima_radtran_types, only: SolarChannel, IRChannel, read_stellar_flux
     use clima_types, only: ClimaSettings
     use clima_eqns, only: zenith_angles_and_weights
@@ -200,6 +202,7 @@ contains
     type(Radtran) :: rad
 
     character(*), intent(in) :: radiation_backend
+    logical, optional, intent(in) :: centered
     type(LineCoefficients), allocatable :: lines(:)
     
     if (nz < 1) then
@@ -226,6 +229,12 @@ contains
     endif
     select case (radiation_backend)
     case ('legacy')
+      if (present(centered)) then
+        if (centered) then
+          err = 'Centered thermal emission requires radiation_backend="new"'
+          return
+        endif
+      endif
       rad%op = OpticalProperties(datadir, species_names, particle_names, s%op, err)
       if (allocated(err)) return
       rad%opw = OpticalPropertiesWork(rad%op, rad%nz)
@@ -233,6 +242,7 @@ contains
       rad%rw = RadiateWork(rad%op%nw, rad%nz)
     case ('new')
       allocate(rad%adding)
+      if (present(centered)) rad%adding%centered = centered
       call read_optical_properties(datadir, species_names, particle_names, s%op, rad%op, lines, err)
       if (allocated(err)) return
       call prepare_tables(rad%op, lines, rad%adding%model, err)

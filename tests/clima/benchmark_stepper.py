@@ -24,11 +24,11 @@ REASONS = ("cycle", "iteration_limit", "linear_solve", "orientation", "predicted
 DIAGNOSTICS = ("rejected", "linear_solves", "jacobian_columns", "max_constraint_iterations", *REASONS)
 
 
-def run(row, backend="legacy"):
+def run(row, backend="legacy", grid="double"):
     start = perf_counter()
     try:
         n = int(row["nz"])
-        c = model(layers=n, backend=backend)
+        c = model(layers=n, backend=backend, grid=grid)
         c.rad.photon_scale_factor = float(row["star"])
         options = RCEOptions(max_dlnp=float(row["dlnp"]))
         p = np.zeros(7)
@@ -39,7 +39,7 @@ def run(row, backend="legacy"):
         initial = np.maximum(float(row["floor_K"]), ts * (c.P / c.P_surf)**float(row["exponent"]))
         c.destroy_stepper()
         r = c.solve_rce(p, ts, initial, options=options)
-        check_column(c, r, 2)
+        check_column(c, r, 2 if grid == "double" else 1)
         delta = c.T_surf - float(row["reference_K"])
         return [r.status, r.steps, r.radiation_calls, r.flux_error, c.T_surf, delta,
                 round(perf_counter() - start, 3), "", r.rejected, r.linear_solves, r.jacobian_columns,
@@ -52,6 +52,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--backend", choices=["legacy", "new"], default="legacy")
+    parser.add_argument("--grid", choices=["double", "single", "centered"], default="double")
     parser.add_argument("--suite", choices=["standard", "random", "held", "mixed"])
     args = parser.parse_args()
     with Path(__file__).with_name("rce_cases.csv").open() as f:
@@ -60,7 +61,7 @@ if __name__ == "__main__":
     out.writerow([*rows[0], "status", "steps", "calls", "residual", "Ts", "delta_K", "seconds", "error", *DIAGNOSTICS])
     failed = 0
     with get_context("spawn").Pool(args.jobs) as pool:
-        for row, result in zip(rows, pool.imap(partial(run, backend=args.backend), rows)):
+        for row, result in zip(rows, pool.imap(partial(run, backend=args.backend, grid=args.grid), rows)):
             out.writerow([*row.values(), *result])
             sys.stdout.flush()
             failed += result[0] != "converged"

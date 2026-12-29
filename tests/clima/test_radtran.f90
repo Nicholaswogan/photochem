@@ -4,6 +4,7 @@ program test
 
   call test_linear_extrapolation()
   call test_layer_adding()
+  call test_centered_transfer()
   call test_mixing([0.2d0,0.3d0,0.5d0])
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
   call test_Radtran()
@@ -12,6 +13,30 @@ program test
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
+
+  subroutine test_centered_transfer()
+    use clima_const, only: dp
+    use clima_radiation_transfer
+    type(SlabWork) :: pair, explicit
+    real(dp) :: tau(2), omega(2), g(2), source(3), up(3), down(3), src(5), u(5), d(5)
+    integer, parameter :: ix(4) = [1,1,2,2]
+    integer :: i
+    call init_slabs(pair,2)
+    call init_slabs(explicit,4)
+    omega = [0.5_dp,0.9_dp]
+    g = [0.9_dp,-0.2_dp]
+    do i = 1,3
+      ! Identical centers reproduce the old doubled source. A gradient
+      ! requires the shared interior face to be the mean radiance.
+      source = [2._dp,2._dp*i,5._dp]
+      src = [source(1),source(1),sum(source(1:2))/2,source(2),source(3)]
+      tau = [0.02_dp,0.75_dp]
+      if (i == 3) tau(1) = 1.e-9_dp
+      call thermal_transfer(pair,2,tau,omega,g,0.8_dp,i/=2,1.e-6_dp,source,up,down,.true.)
+      call thermal_transfer(explicit,4,tau(ix)/2,omega(ix),g(ix),0.8_dp,i/=2,1.e-6_dp,src,u,d,.false.)
+      if (maxval(abs(up-u(1:5:2))+abs(down-d(1:5:2))) > 1.e-12_dp) error stop 'Combined half-layer mismatch'
+    enddo
+  end subroutine
 
   subroutine test_layer_adding()
     use ieee_arithmetic, only: ieee_is_finite
@@ -25,7 +50,7 @@ contains
     source = 2
     omega = 0
     g = 0
-    call thermal_transfer(work,2,optical_depth,omega,g,1._dp,.true.,1.e-6_dp,source,up,down)
+    call thermal_transfer(work,2,optical_depth,omega,g,1._dp,.true.,1.e-6_dp,source,up,down,.false.)
     if (maxval(abs(up-2*pi)) > 1.e-12_dp .or. any(down(:2) /= 0) .or. abs(down(3)-2*pi) > 1.e-12_dp) &
       error stop 'Transparent and opaque isothermal layers'
     optical_depth = [0.2_dp,2._dp]
@@ -298,7 +323,7 @@ contains
       real(dp) :: dtau(2,2), w0(2,2), g0(2,2)
       real(dp) :: height(nz), flux(nz+1), tau(nz), w(nz), g(nz), expected(nz)
       rad = Radtran(fixture_file('settings_radtran.yaml'), fixture_file('sun.txt'), &
-                    2, 0.15_dp, nz, data_dir, backend, err)
+                    2, 0.15_dp, nz, data_dir, backend, err=err)
       call check_error(err)
       T = 250.0_dp
       P = [1.0_dp, 0.1_dp, 0.01_dp, 0.001_dp]

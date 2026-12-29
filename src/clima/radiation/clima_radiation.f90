@@ -15,7 +15,7 @@ module clima_radiation
   ! All pointers refer to the calling model for the duration of one call.
   type :: RadiationBoundary
     real(dp) :: surface_temperature, tau_min, diurnal_factor, photon_scale
-    logical :: hard_surface
+    logical :: hard_surface, centered
     real(dp), pointer :: emissivity(:), albedo(:), stellar(:), mu(:), weights(:)
   end type
 
@@ -125,7 +125,8 @@ contains
         do k = 1,size(model%weights)
           if (channel%channel_type == IRChannel) then
             call thermal_transfer(w%slab,n,optics%tau(:,k,l),optics%omega(:,k,l),optics%g(:,l), &
-                                  boundary%emissivity(j),boundary%hard_surface,boundary%tau_min,w%planck,w%up,w%down)
+                                  boundary%emissivity(j),boundary%hard_surface,boundary%tau_min,w%planck,w%up,w%down, &
+                                  boundary%centered)
           else
             call solar_transfer(w%slab,n,optics%tau(:,k,l),optics%omega(:,k,l),optics%g(:,l), &
                                 boundary%mu(angle),boundary%albedo(j),w%intensity,w%up,w%down)

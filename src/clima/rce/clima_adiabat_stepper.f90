@@ -2,7 +2,6 @@ submodule(clima_adiabat) clima_adiabat_stepper
   use ieee_arithmetic, only: ieee_is_finite
   use clima_const, only: k_boltz, N_avo
   use clima_eqns, only: heat_capacity_eval, gravity
-  use clima_radiation, only: net_flux
   use clima_rce_profile, only: RCEColumn, reconstruct
   use clima_rce_solver, only: advance, flux_error
   implicit none
@@ -130,8 +129,8 @@ contains
     type(RCEColumn), intent(in) :: col
     real(dp), intent(out) :: flux(:),cap(:)
     character(:), allocatable, intent(out) :: err
-    integer :: i,j,stride
-    real(dp) :: cp,tau,k,f
+    integer :: i,j
+    real(dp) :: cp
     logical :: found
 
     self%T_surf=col%t(1)
@@ -164,34 +163,9 @@ contains
       return
     endif
     if (associated(self%albedo_fcn)) self%rad%surface_albedo=self%albedo_fcn(self%T_surf)
-    call self%copy_atm_to_radiative_grid()
-    stride=merge(2,1,self%double_radiative_grid)
-    if (allocated(self%rad%adding)) then
-      ! Keep trial spectra private until the new column is accepted.
-      call self%rad%stage_radiation(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
-        self%pdensities_r,self%pradii_r,self%scale_height_r,.true.,.true.,err)
-      if (allocated(err)) return
-      associate(a=>self%rad%adding)
-        if (self%tidally_locked_dayside) then
-          call self%redistribution_from_fluxes(a%ir,a%solar,tau,k,f,err)
-          if (allocated(err)) return
-          a%enhancement=4*f
-        endif
-        call net_flux(a%ir,a%solar,a%enhancement,a%flux)
-        flux=(a%flux(1:stride*self%nz+1:stride)+self%surface_heat_flow)*1.e-3_dp
-      end associate
-    else
-      call self%rad%radiate(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
-        self%pdensities_r,self%pradii_r,compute_solar=.true.,compute_opacity=.true., &
-        scale_height=self%scale_height_r,err=err)
-      if (allocated(err)) return
-      if (self%tidally_locked_dayside) then
-        call self%heat_redistribution_parameters(tau,k,f,err)
-        if (allocated(err)) return
-        call self%rad%apply_radiation_enhancement(4*f)
-      endif
-      flux=(self%rad%f_total(1:stride*self%nz+1:stride)+self%surface_heat_flow)*1.e-3_dp
-    endif
+    call self%radiative_fluxes(compute_solar=.true.,compute_opacity=.true.,trial=.true.,flux=flux,err=err)
+    if (allocated(err)) return
+    flux=(flux+self%surface_heat_flow)*1.e-3_dp
     if (.not.all(ieee_is_finite(flux))) err='Nonfinite RCE flux'
   end subroutine
 

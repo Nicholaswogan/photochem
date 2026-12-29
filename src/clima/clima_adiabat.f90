@@ -237,6 +237,7 @@ module clima_adiabat
     ! For tidally locked planets
     procedure :: heat_redistribution_parameters => AdiabatClimate_heat_redistribution_parameters
     procedure, private :: redistribution_from_fluxes
+    procedure, private :: radiative_fluxes
 
     ! Private methods
     procedure, private :: compute_scale_height => AdiabatClimate_compute_scale_height
@@ -346,14 +347,16 @@ contains
     logical, optional, intent(in) :: double_radiative_grid
     character(:), allocatable, intent(out) :: err
     type(AdiabatClimate) :: c
-    c = create_AdiabatClimate_backend(species_f,settings_f,star_f,data_dir,double_radiative_grid,'legacy',err)
+    c = create_AdiabatClimate_backend(species_f,settings_f,star_f,data_dir,double_radiative_grid,'legacy',err=err)
   end function
 
   function create_AdiabatClimate_backend(species_f, settings_f, star_f, data_dir, double_radiative_grid, &
-                                         radiation_backend, err) result(c)
+                                         radiation_backend, radiation_grid, err) result(c)
     use futils, only: linspace
     use clima_types, only: ClimaSettings
     character(*), intent(in) :: radiation_backend
+    character(*), optional, intent(in) :: radiation_grid
+    logical :: centered
     character(*), intent(in) :: species_f !! Species YAML file.
     character(*), intent(in) :: settings_f !! Climate-settings YAML file.
     character(*), intent(in) :: star_f !! Stellar-flux text file.
@@ -424,10 +427,27 @@ contains
       return
     endif
 
-    if (present(double_radiative_grid)) then
+    centered = .false.
+    c%double_radiative_grid = .true.
+    if (present(radiation_grid)) then
+      if (present(double_radiative_grid)) then
+        err = 'Specify only one of radiation_grid and double_radiative_grid'
+        return
+      endif
+      select case (radiation_grid)
+      case ('double')
+        c%double_radiative_grid = .true.
+      case ('single')
+        c%double_radiative_grid = .false.
+      case ('centered')
+        c%double_radiative_grid = .false.
+        centered = .true.
+      case default
+        err = 'radiation_grid must be "double", "single" or "centered"'
+        return
+      end select
+    else if (present(double_radiative_grid)) then
       c%double_radiative_grid = double_radiative_grid
-    else
-      c%double_radiative_grid = .true.
     endif
     if (c%double_radiative_grid) then
       ! Doubled RT grid plus two ghost layers above the physical top layer.
@@ -441,7 +461,7 @@ contains
     ! Make radiative transfer with list of species, from species file
     ! and the optical-properties from the settings file
     c%rad = Radtran(c%species_names, c%particle_names, s, star_f, s%number_of_zenith_angles, &
-                    s%surface_albedo, c%nz_r, data_dir, radiation_backend, err)
+                    s%surface_albedo, c%nz_r, data_dir, radiation_backend, centered, err)
     if (allocated(err)) return
 
     ! Custom mixing ratios
@@ -888,6 +908,49 @@ contains
 
   end subroutine
   
+  ! The climate solvers request net downward flux at physical interfaces
+  ! (mW/m^2). Only this adapter maps legacy half-levels to those interfaces.
+  subroutine radiative_fluxes(self, compute_solar, compute_opacity, trial, flux, err)
+    use clima_radiation, only: net_flux
+    class(AdiabatClimate), intent(inout) :: self
+    logical, intent(in) :: compute_solar, compute_opacity, trial
+    real(dp), intent(out) :: flux(:)
+    character(:), allocatable, intent(out) :: err
+    real(dp) :: tau, k, f
+    integer :: stride
+
+    call self%copy_atm_to_radiative_grid()
+    stride = merge(2,1,self%double_radiative_grid)
+    if (allocated(self%rad%adding)) then
+      call self%rad%stage_radiation(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
+        self%pdensities_r,self%pradii_r,self%scale_height_r,compute_solar,compute_opacity,err)
+      if (allocated(err)) return
+      associate(a => self%rad%adding)
+        if (self%tidally_locked_dayside .and. compute_solar) then
+          call self%redistribution_from_fluxes(a%ir,a%solar,tau,k,f,err)
+          if (allocated(err)) return
+          a%enhancement = 4*f
+        endif
+        if (trial) then
+          call net_flux(a%ir,a%solar,a%enhancement,a%flux)
+          flux = a%flux(1:stride*self%nz+1:stride)
+          return
+        endif
+        call self%rad%publish_radiation()
+      end associate
+    else
+      call self%rad%radiate(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
+        self%pdensities_r,self%pradii_r,compute_solar,compute_opacity,self%scale_height_r,err)
+      if (allocated(err)) return
+      if (self%tidally_locked_dayside .and. compute_solar) then
+        call self%heat_redistribution_parameters(tau,k,f,err)
+        if (allocated(err)) return
+        call self%rad%apply_radiation_enhancement(4*f)
+      endif
+    endif
+    flux = self%rad%f_total(1:stride*self%nz+1:stride)
+  end subroutine
+
   !> Construct a pseudoadiabatic profile and return its top-of-atmosphere fluxes.
   subroutine AdiabatClimate_TOA_fluxes(self, T_surf, P_i_surf, ISR, OLR, err)
     class(AdiabatClimate), intent(inout) :: self

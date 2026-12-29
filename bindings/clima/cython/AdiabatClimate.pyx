@@ -36,8 +36,8 @@ cdef class AdiabatClimate:
     PyObject_GenericSetAttr(self, name, value)
 
   def __init__(self, str species_file, str settings_file, 
-                     str flux_file, data_dir = None, cbool double_radiative_grid = True,
-                     *, str radiation_backend = "legacy"):
+                     str flux_file, data_dir = None, double_radiative_grid = None,
+                     *, str radiation_backend = "legacy", str radiation_grid = None):
     """Initialize an ``AdiabatClimate`` model from its input files.
 
     Construction allocates the model and configurable defaults but does not
@@ -56,14 +56,22 @@ cdef class AdiabatClimate:
         Directory containing radiative-transfer data. By default, use the
         installed ``photochem_clima_data`` package.
     double_radiative_grid : bool, optional
-        If True (default), radiative transfer uses a refined grid where each
-        physical layer is split into two RT layers, plus two ghost RT layers
-        above the model top to improve TOA numerical stability.
+        Original switch for the double (True) and single (False) grids.
+        Omit this argument when using ``radiation_grid``.
     radiation_backend : {"legacy", "new"}, optional
         Select the original solver (default) or packed opacities and
         layer adding. Both use the same spectral data and quadrature.
+    radiation_grid : {"double", "single", "centered"}, optional
+        The default double grid splits layers and extends the top by two
+        half-layers. Single uses the original unsplit source. Centered
+        requires the new backend and joins two emitting halves internally,
+        returning fluxes at the physical interfaces up to ``P_top``.
     """
 
+    if radiation_grid is None:
+      radiation_grid = "double" if double_radiative_grid is None or double_radiative_grid else "single"
+    elif double_radiative_grid is not None:
+      raise ClimaException("Specify only one of radiation_grid and double_radiative_grid")
     self._init_called = True
 
     if data_dir == None:
@@ -81,11 +89,12 @@ cdef class AdiabatClimate:
     cdef bytes data_dir_b = pystring2cstring(data_dir_)
     cdef char *data_dir_c = data_dir_b
     cdef bytes backend_b = pystring2cstring(radiation_backend)
+    cdef bytes grid_b = pystring2cstring(radiation_grid)
     cdef char err[ERR_LEN+1]
     
     # Initialize
     wa_pxd.adiabatclimate_create_wrapper(self._ptr, species_file_c,
-                                         settings_file_c, flux_file_c, data_dir_c, &double_radiative_grid,
+                                         settings_file_c, flux_file_c, data_dir_c, grid_b,
                                          backend_b, err)
     if len(err.strip()) > 0:
       raise ClimaException(err.decode("utf-8").strip())

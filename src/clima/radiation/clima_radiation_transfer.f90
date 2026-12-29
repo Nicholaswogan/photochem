@@ -85,13 +85,34 @@ contains
     enddo
   end subroutine
 
-  pure subroutine thermal_transfer(work,nz,tau,w0,gt,emissivity,has_hard_surface,tau_min,bplanck,fup,fdn)
+  ! Eliminate the diffuse fluxes at the center of two optically identical
+  ! halves. The Planck source is linear in optical depth on each half.
+  pure subroutine join_halves(top, mid, bottom, near, far, r, t, absorption, up, down)
+    real(dp), intent(in) :: top, mid, bottom, near, far
+    real(dp), intent(inout) :: r, t, absorption
+    real(dp), intent(out) :: up, down
+    real(dp) :: up1, down1, up2, down2, gain
+    up1 = pi*(near*top + far*mid)
+    down1 = pi*(near*mid + far*top)
+    up2 = pi*(near*mid + far*bottom)
+    down2 = pi*(near*bottom + far*mid)
+    ! t + absorption = 1 - r, evaluated accurately for high reflectance.
+    gain = t/((t+absorption)*(1+r))
+    up = up1 + gain*(up2+r*down1)
+    down = down2 + gain*(down1+r*up2)
+    t = t*gain
+    absorption = absorption*(1+gain*(1+r))
+    r = r*(1+t)
+  end subroutine
+
+  pure subroutine thermal_transfer(work,nz,tau,w0,gt,emissivity,has_hard_surface,tau_min,bplanck,fup,fdn,centered)
     integer, intent(in) :: nz
     real(dp), intent(in) :: tau(nz),w0(nz),gt(nz),emissivity,tau_min,bplanck(nz+1)
     logical, intent(in) :: has_hard_surface
     real(dp), intent(out) :: fup(nz+1),fdn(nz+1)
     type(SlabWork), intent(inout) :: work
-    real(dp) :: d,b,x,e,p,s,z,u,fac,far,near,q,albedo,source
+    logical, intent(in) :: centered
+    real(dp) :: d,b,x,e,p,s,z,u,fac,far,near,q,albedo,source,depth,top,bottom
     integer :: i
     associate(r=>work%r,t=>work%t,absorb=>work%absorption,su=>work%up,sd=>work%down)
     i=1
@@ -99,24 +120,37 @@ contains
       ! Hemispheric closure. d=a-b, b=gamma_2, q=exp(-x)*(sinh(x)/x-1).
       d=2*(1-w0(i))
       b=w0(i)*(1-gt(i))
-      x=tau(i)*sqrt(d*(d+2*b))
+      depth=tau(i)
+      if (centered) depth=0.5_dp*depth
+      x=depth*sqrt(d*(d+2*b))
       e=exp(-x)
       p=phi(x,e)
       s=0.5_dp*p*(1+e)
       z=x*p
-      u=tau(i)*s
+      u=depth*s
       fac=1/(0.5_dp*(1+e*e)+(d+b)*u)
       t(i)=e*fac
       r(i)=b*u*fac
       absorb(i)=(0.5_dp*z*z+d*u)*fac
-      if (tau(i)<=tau_min) then
+      if (depth<=tau_min) then
         far=0.5_dp*absorb(i)
       else
         q=s-e
         if (x<0.01_dp) q=e*x*x*(1._dp/6+x*x*(1._dp/120+x*x*(1._dp/5040)))
-        far=(q+0.5_dp*d*tau(i)*p*p)*fac
+        far=(q+0.5_dp*d*depth*p*p)*fac
       endif
       near=absorb(i)-far
+      if (centered) then
+        ! Interior faces share radiances. At the top use the highest cell,
+        ! and at the bottom use the existing lower boundary radiance.
+        top=bplanck(i)
+        bottom=bplanck(i+1)
+        if (i>1) top=0.5_dp*(bplanck(i-1)+bplanck(i))
+        if (i<nz) bottom=0.5_dp*(bplanck(i)+bplanck(i+1))
+        call join_halves(top,bplanck(i),bottom,near,far,r(i),t(i),absorb(i),su(i),sd(i))
+        i=i+1
+        cycle
+      endif
       su(i)=pi*(near*bplanck(i)+far*bplanck(i+1))
       sd(i)=pi*(near*bplanck(i+1)+far*bplanck(i))
       i=i+1
@@ -136,7 +170,9 @@ contains
     else
       albedo=0
       source=bplanck(nz+1)
-      if (tau(nz)>tau_min) source=source+0.5_dp*(bplanck(nz+1)-bplanck(nz))/tau(nz)
+      depth=tau(nz)
+      if (centered) depth=0.5_dp*depth
+      if (depth>tau_min) source=source+0.5_dp*(bplanck(nz+1)-bplanck(nz))/depth
       source=pi*source
     endif
     call add_slabs(nz,r,t,absorb,su,sd,albedo,source,fup,fdn)

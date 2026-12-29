@@ -38,6 +38,7 @@ contains
     boundary%surface_temperature = ts
     boundary%tau_min = self%ir_tau_min
     boundary%hard_surface = self%has_hard_surface
+    boundary%centered = self%adding%centered
     boundary%emissivity => self%surface_emissivity
     boundary%albedo => self%surface_albedo
     boundary%stellar => self%photons_sol

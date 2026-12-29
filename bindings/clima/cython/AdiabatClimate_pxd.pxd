@@ -17,7 +17,7 @@ cdef extern void deallocate_adiabatclimate(AdiabatClimate *ptr);
 
 # wrappers for functions
 cdef extern void adiabatclimate_create_wrapper(AdiabatClimate *ptr, char *species_file,
-                                                    char *settings_file, char *flux_file, char *data_dir, bool *double_radiative_grid,
+                                                    char *settings_file, char *flux_file, char *data_dir, char *radiation_grid,
                                                     char *radiation_backend, char *err);
 
 cdef extern void adiabatclimate_make_profile_wrapper(AdiabatClimate *ptr, double *T_surf, int *ng, 
