@@ -1,5 +1,6 @@
 add_library(clima_c_api clima_c_api.f90)
 set(clima_c_api_deps
+  ${CMAKE_CURRENT_SOURCE_DIR}/RCE.f90
   ${CMAKE_CURRENT_SOURCE_DIR}/futils.f90
   ${CMAKE_CURRENT_SOURCE_DIR}/RTChannel.f90
   ${CMAKE_CURRENT_SOURCE_DIR}/ClimaRadtranWrk.f90

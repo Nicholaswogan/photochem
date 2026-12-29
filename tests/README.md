@@ -9,6 +9,9 @@ Test inputs are resolved from the source tree, so the Fortran executables and Py
 ### Clima
 
 - `test_adiabat` exercises atmospheric-profile construction, surface-temperature solves, column inventories, radiative-convective equilibrium, and custom particle and mixing-ratio inputs.
+- `test_rce` checks parcel limits, the gap transformation, linear complementarity and the public Fortran stepper.
+- `test_stepper.py` compares manual and automatic integration, checks the two radiation grids and tests branch selection.
+- `benchmark_stepper.py` runs the optional 172-case RCE survey. Use `OPENBLAS_NUM_THREADS=1 python tests/clima/benchmark_stepper.py --jobs 4 > survey.csv`. Inspect `delta_K` for differences from the research results. The survey returns nonzero on solver or flux-check failure.
 - `test_radtran` exercises standalone radiative transfer, atmosphere-file interpolation, opacity reporting, and custom optical properties.
 - `test_python.py` checks the installed Clima wrapper's public state, nested radiative-transfer views, solver controls, and rebin utilities.
 - The experimental Clima `Climate` model is intentionally excluded from this repository, so its corresponding upstream test is not imported.
@@ -49,6 +52,7 @@ After configuring and building the project:
 
 ```sh
 ./build/tests/clima/test_adiabat
+./build/tests/clima/test_rce
 ./build/tests/clima/test_radtran
 ./build/tests/equilibrate/test_equilibrate
 ./build/tests/photochem/test_input
@@ -79,6 +83,7 @@ After installing the Python package, run its smoke test:
 ```sh
 python tests/equilibrate/test_python.py
 python tests/clima/test_python.py
+python tests/clima/test_stepper.py
 python tests/photochem/test_python.py
 python tests/test_thermo_continuity.py
 ```

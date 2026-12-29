@@ -3,6 +3,7 @@ if (WIN32)
 endif()
 
 set(_clima_deps
+  ${CMAKE_CURRENT_SOURCE_DIR}/RCE.pyx
   ${CMAKE_CURRENT_SOURCE_DIR}/futils.pyx
   ${CMAKE_CURRENT_SOURCE_DIR}/futils_pxd.pxd
   ${CMAKE_CURRENT_SOURCE_DIR}/RTChannel.pyx

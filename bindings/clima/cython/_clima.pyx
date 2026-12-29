@@ -15,6 +15,7 @@ include "RTChannel.pyx"
 include "ClimaRadtranWrk.pyx"
 include "Radtran.pyx"
 include "AdiabatClimate.pyx"
+include "RCE.pyx"
 
 # utils
 cdef pystring2cstring(str pystring):

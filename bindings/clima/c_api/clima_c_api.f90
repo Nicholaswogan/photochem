@@ -11,6 +11,7 @@ contains
   include "ClimaRadtranWrk.f90"
   include "Radtran.f90"  
   include "AdiabatClimate.f90"
+  include "RCE.f90"
 
   !!!!!!!!!!!!!!!!!!
   !!! Utilities  !!!

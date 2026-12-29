@@ -1,4 +1,4 @@
-from ._clima import AdiabatClimate, ClimaException
+from ._clima import AdiabatClimate, ClimaException, RCEOptions, RCEResult
 from ._clima import (
     RCE_SOLVE_HYBRJ_ONLY,
     RCE_SOLVE_PTC_THEN_HYBRJ,

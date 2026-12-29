@@ -17,6 +17,12 @@ cdef class AdiabatClimate:
 
   cdef wa_pxd.AdiabatClimate *_ptr
   cdef cbool _init_called
+  cdef object _rce_options
+
+  @property
+  def rce(self):
+    """Constrained quasi-time solver. Physical settings must remain fixed while stepping."""
+    return RCE(self)
 
   def __cinit__(self, *args, **kwargs):
     self._init_called = False
@@ -61,6 +67,7 @@ cdef class AdiabatClimate:
     """
 
     self._init_called = True
+    self._rce_options = RCEOptions()
 
     if data_dir == None:
       data_dir_ = photochem_clima_data.DATA_DIR
