@@ -12,6 +12,8 @@ program test
   integer :: i
   logical :: converged
   procedure(ocean_solubility_fcn), pointer :: ocean_fcn_ptr
+
+  call test_output_sampling()
   
   c = AdiabatClimate(fixture_file('species.yaml'), &
                      fixture_file('settings_adiabat.yaml'), &
@@ -148,6 +150,29 @@ program test
   ! deallocate
   deallocate(P_i_surf, N_i_surf)
 contains
+
+  subroutine test_output_sampling()
+    use clima_useful, only: solve_ivp_dop853
+    real(dp) :: x(4), y(1,4)
+    integer :: idid
+
+    ! Backward integration can stop one rounding error short of the last sample.
+    x = [6._dp, 6._dp, 3._dp, 0.001_dp]
+    call solve_ivp_dop853(unit_slope, x(1), [1._dp], x, 1.e-9_dp, 1.e-9_dp, y, idid, err)
+    if (allocated(err)) error stop err
+    if (idid /= 1 .or. any(abs(y(1,:) - (x-5._dp)) > 1.e-12_dp)) error stop 'Missing backward output'
+
+    x = 6._dp
+    call solve_ivp_dop853(unit_slope, x(1), [1._dp], x, 1.e-9_dp, 1.e-9_dp, y, idid, err)
+    if (allocated(err)) error stop err
+    if (idid /= 1 .or. any(y /= 1._dp)) error stop 'Missing initial output'
+  end subroutine
+
+  subroutine unit_slope(x, y, dy)
+    real(dp), intent(in) :: x, y(:)
+    real(dp), intent(out) :: dy(:)
+    dy = 1._dp
+  end subroutine
 
   subroutine ocean_fcn(T_surf, ng, P_i, m_i, args_p) 
     use iso_c_binding, only: c_double, c_int, c_ptr

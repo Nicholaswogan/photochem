@@ -106,9 +106,9 @@ contains
 
     type(dop853_solveivp) :: dop
     logical :: status_ok
-    integer :: i, n, m
+    integer :: i, j, n, m
     integer, allocatable :: icomp(:)
-    real(dp) :: x0, x_end
+    real(dp) :: x0, x_end, xtol
     real(dp), allocatable :: y0(:)
 
     n = size(y_start)
@@ -148,16 +148,15 @@ contains
       endif
     endif
 
-    dop%xtol = max(1.0e-12_dp*max(1.0_dp, abs(x_start), maxval(abs(x_eval))), &
-                   10.0_dp*spacing(max(1.0_dp, abs(x_start), maxval(abs(x_eval)))))
+    xtol = max(1.0e-12_dp*max(1.0_dp, abs(x_start), maxval(abs(x_eval))), &
+               10.0_dp*spacing(max(1.0_dp, abs(x_start), maxval(abs(x_eval)))))
 
     y_eval = 0.0_dp
-    dop%j = 1
-    do while (dop%j <= m .and. abs(x_eval(dop%j)-x_start) <= dop%xtol)
-      y_eval(:,dop%j) = y_start
-      dop%j = dop%j + 1
+    do j = 1,m
+      if (abs(x_eval(j)-x_start) > xtol) exit
+      y_eval(:,j) = y_start
     enddo
-    if (dop%j > m) then
+    if (j > m) then
       idid = 1
       return
     endif
@@ -176,6 +175,9 @@ contains
       return
     endif
 
+    ! DOP853 initialization resets the extended type's default-initialized fields.
+    dop%xtol = xtol
+    dop%j = j
     dop%rhs => rhs
     dop%neq = n
     dop%neval = m
