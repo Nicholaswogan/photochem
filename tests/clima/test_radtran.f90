@@ -9,7 +9,7 @@ program test
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
   call test_Radtran()
   call test_custom_optical_properties('legacy')
-  call test_custom_optical_properties('new')
+  call test_custom_optical_properties('adding')
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
@@ -203,7 +203,7 @@ contains
     endif
 
     other = Radtran(fixture_file('settings_radtran.yaml'), fixture_file('sun.txt'), &
-                    num_zeniths, surface_albedo, nz, data_dir, radiation_backend='new', err=err)
+                    num_zeniths, surface_albedo, nz, data_dir, radiation_backend='adding', err=err)
     call check_error(err)
     if (rad%opacities2yaml() /= other%opacities2yaml()) error stop 'Opacity metadata mismatch'
     call other%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_solar=.false.,err=err)
@@ -275,7 +275,7 @@ contains
                     2,surface_albedo,nz,data_dir,err)
       call check_error(err)
       other = Radtran(settings%gases,settings%particles,settings,fixture_file('sun.txt'), &
-                      2,surface_albedo,nz,data_dir,radiation_backend='new',err=err)
+                      2,surface_albedo,nz,data_dir,radiation_backend='adding',err=err)
       call check_error(err)
       rad%has_hard_surface = .false.
       other%has_hard_surface = .false.

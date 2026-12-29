@@ -11,7 +11,7 @@ contains
     type(RadiationBoundary) :: boundary
 
     if (.not.allocated(self%adding)) then
-      err = 'Staged radiation requires the new backend'
+      err = 'Staged radiation requires the layer-adding backend'
       return
     endif
     call self%check_radiation_inputs(temperature,pressure,density,dz,pdensities,radii,err)

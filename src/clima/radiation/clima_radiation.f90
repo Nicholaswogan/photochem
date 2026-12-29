@@ -1,5 +1,18 @@
-! Layer adding on one column. Tables are read-only, all temporary storage
-! is owned by the caller, and the two channels can be evaluated separately.
+! Layer adding on one column.
+!
+!   prepare_tables  -> RadiationModel (shared, read-only)
+!   init_work       -> RadiationWork and OpticalDepth (one per column)
+!   compute_depths  -> refresh OpticalDepth for the current RadiationColumn
+!   solve_channel   -> integrated and spectral results for thermal or solar
+!
+! RadiationColumn and RadiationBoundary borrow inputs during a call. No
+! input pointers survive it. The caller can explicitly reuse depths or a
+! solar solution. For RCE the Radtran adapter keeps trial results separate
+! from the spectra published for the last accepted atmosphere.
+!
+! Public results are bottom up. Inside a band the vertical dimension is
+! contiguous and top down, matching the transfer sweeps. Only the final
+! angle and band reductions combine independently computed contributions.
 module clima_radiation
   use clima_const, only: dp, c_light, plank
   use clima_eqns, only: planck_fcn

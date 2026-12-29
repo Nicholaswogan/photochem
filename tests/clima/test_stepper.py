@@ -114,42 +114,42 @@ def test_stepper():
 
 def test_radiation_backend():
     with np.testing.assert_raises(clima.ClimaException):
-        model(backend="neew")
+        model(backend="invalid")
     p = [270.e6, 1.e4, 1.e6, 0., 0., 0., 0.]
     options = clima.RCEOptions(max_steps=2, max_temperature_error=.001)
     legacy = model()
-    new = model(backend="new")
-    for c in (legacy, new):
+    adding = model(backend="adding")
+    for c in (legacy, adding):
         c.tidally_locked_dayside = True
         r = c.solve_rce(p, 300., np.full(12, 160.), options=options)
         assert r.steps == 2 and r.rejected > 0
         check_column(c, r, 2)
-    np.testing.assert_allclose(new.T, legacy.T, atol=1.e-5)
-    np.testing.assert_allclose(new.f_i, legacy.f_i, atol=1.e-8)
-    np.testing.assert_allclose(new.rad.wrk_sol.fdn_n, legacy.rad.wrk_sol.fdn_n, rtol=1.e-7)
+    np.testing.assert_allclose(adding.T, legacy.T, atol=1.e-5)
+    np.testing.assert_allclose(adding.f_i, legacy.f_i, atol=1.e-8)
+    np.testing.assert_allclose(adding.rad.wrk_sol.fdn_n, legacy.rad.wrk_sol.fdn_n, rtol=1.e-7)
 
     # A stalled attempt must leave accepted diagnostics intact.
     options = clima.RCEOptions(dt_initial=1.e-8)
-    new.initialize_stepper(p, 300., np.full(12, 160.), options=options)
-    before = new.rad.wrk_ir.fup_n
-    new.step()
-    assert new.rce_result.status == 'stalled'
-    np.testing.assert_array_equal(before, new.rad.wrk_ir.fup_n)
-    check_column(new, new.rce_result, 2)
-    new.destroy_stepper()
+    adding.initialize_stepper(p, 300., np.full(12, 160.), options=options)
+    before = adding.rad.wrk_ir.fup_n
+    adding.step()
+    assert adding.rce_result.status == 'stalled'
+    np.testing.assert_array_equal(before, adding.rad.wrk_ir.fup_n)
+    check_column(adding, adding.rce_result, 2)
+    adding.destroy_stepper()
 
 
 def test_centered_grid():
     with np.testing.assert_raises(clima.ClimaException):
         model(grid="centered")
     with np.testing.assert_raises(clima.ClimaException):
-        model(double=True, backend="new", grid="single")
+        model(double=True, backend="adding", grid="single")
     with np.testing.assert_raises(clima.ClimaException):
-        model(backend="new", grid="unknown")
+        model(backend="adding", grid="unknown")
 
     p = [0., 1.e4, 1.e6, 0., 0., 0., 0.]
-    centered = model(backend="new", grid="centered")
-    single = model(backend="new", grid="single")
+    centered = model(backend="adding", grid="centered")
+    single = model(backend="adding", grid="single")
     for c in (centered, single):
         c.initialize_stepper(p, 300., np.full(12, 220.))
         assert c.rad.wrk_ir.fup_n.shape == (13,)

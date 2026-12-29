@@ -58,13 +58,13 @@ cdef class AdiabatClimate:
     double_radiative_grid : bool, optional
         Original switch for the double (True) and single (False) grids.
         Omit this argument when using ``radiation_grid``.
-    radiation_backend : {"legacy", "new"}, optional
+    radiation_backend : {"legacy", "adding"}, optional
         Select the original solver (default) or packed opacities and
         layer adding. Both use the same spectral data and quadrature.
     radiation_grid : {"double", "single", "centered"}, optional
         The default double grid splits layers and extends the top by two
         half-layers. Single uses the original unsplit source. Centered
-        requires the new backend and joins two emitting halves internally,
+        requires the layer-adding backend and joins two emitting halves internally,
         returning fluxes at the physical interfaces up to ``P_top``.
     """
 
@@ -93,7 +93,7 @@ cdef class AdiabatClimate:
     cdef char err[ERR_LEN+1]
     
     # Initialize
-    wa_pxd.adiabatclimate_create_wrapper(self._ptr, species_file_c,
+    wa_pxd.adiabatclimate_create_with_radiation_wrapper(self._ptr, species_file_c,
                                          settings_file_c, flux_file_c, data_dir_c, grid_b,
                                          backend_b, err)
     if len(err.strip()) > 0:

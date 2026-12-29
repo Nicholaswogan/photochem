@@ -10,11 +10,57 @@ photochem.clima.AdiabatClimate(
     settings_file,
     flux_file,
     data_dir=None,
-    double_radiative_grid=True,
+    double_radiative_grid=None,
+    *,
+    radiation_backend="legacy",
+    radiation_grid=None,
 )
 ```
 
 The constructor is shown explicitly because Python's runtime inspection does not expose constructor parameters for compiled extension classes. The generated class and member documentation below comes from the installed extension.
+
+By default the model uses the legacy radiation solver and the doubled grid.
+To try the layer-adding solver with the same grid, set
+`radiation_backend="adding"`. Both solvers use the same opacity files,
+random overlap with resort and rebin, and separate thermal and solar channels.
+The choice applies to profile calculations, `RCE`, and `solve_rce`.
+
+Set `radiation_grid` to choose how the thermal source is sampled.
+Here $N$ is the number of atmospheric layers.
+
+| Grid | Flux interfaces | Treatment |
+| --- | ---: | --- |
+| `"double"` (default) | $2N+3$ | Split each layer in half and add a copy of the highest layer above the model top. |
+| `"single"` | $N+1$ | Use the original unsplit source. Available for profile calculations and `solve_rce`. |
+| `"centered"` | $N+1$ | Use layer-center radiances and shared interface radiances, ending at `P_top`. Requires `"adding"`. |
+
+The old `double_radiative_grid` argument still selects `"double"` or `"single"`.
+Omit it when specifying `radiation_grid`. Changing to `"centered"` changes
+the physical discretization. Near a runaway threshold, repeat the calculation
+at higher resolution and check sensitivity to `P_top`.
+
+```python
+from photochem.clima import AdiabatClimate
+
+c = AdiabatClimate(
+    species_file, settings_file, flux_file,
+    radiation_backend="adding", radiation_grid="centered",
+)
+```
+
+Fortran accepts the same options in the `AdiabatClimate` constructor.
+In a standalone `Radtran` calculation the caller supplies the grid directly.
+Use `centered=.true.` to place the thermal source at the layer centers.
+
+```fortran
+c = AdiabatClimate(species_file, settings_file, flux_file, data_dir, &
+                   radiation_backend='adding', radiation_grid='centered', err=err)
+if (allocated(err)) error stop err
+
+rad = Radtran(settings_file, flux_file, num_zenith_angles, surface_albedo, nz, data_dir, &
+              radiation_backend='adding', centered=.true., err=err)
+if (allocated(err)) error stop err
+```
 
 ::: photochem.clima.AdiabatClimate
     options:
@@ -149,6 +195,8 @@ The solver checks the following diagnostics using the accepted column.
 
 A result is `converged` when `flux_error <= flux_atol`. This tests the energy
 balance of the discretized column. An unstable equilibrium can also pass.
+In nearly transparent layers, several kelvin of temperature change can produce
+a flux change below the tolerance.
 Near a turning point, a small imbalance can fall below tolerance even after
 a nearby equilibrium has disappeared. Where multiple climates are possible,
 the starting profile and timestep choices can affect which solution is reached.
@@ -160,13 +208,26 @@ resolution and try starting from both warmer and cooler columns. Reaching
 
 ## Radiative-transfer state
 
-The radiative-transfer object is available as `clima.rad`. It is created and owned by `AdiabatClimate`; users should not construct it directly.
+For an `AdiabatClimate` instance `c`, use `c.rad` to access radiation settings
+and results. Keep `c` alive while using these views.
 
 ::: photochem._clima.Radtran
     options:
       members: null
 
-Workspace arrays and longwave and shortwave channel metadata are available through `clima.rad.wrk`, `clima.rad.lw`, and `clima.rad.sw`.
+Use `c.rad.wrk_ir` and `c.rad.wrk_sol` for the most recent thermal and solar
+results, and `c.rad.ir` and `c.rad.sol` for spectral metadata. Fluxes are
+ordered from the lower boundary upward. For the doubled grid, the Python
+slice `fup_n[:-2:2]` selects the upward fluxes at the physical interfaces.
+For single and centered grids, every entry is a physical interface.
+
+In Fortran, `rad%radiate` refreshes both channels and the optical depths
+by default. With layer adding, compute a full column before asking to reuse
+the solar field (`compute_solar=.false.`) or optical depths
+(`compute_opacity=.false.`). Reuse keeps the previous values even if the
+input column changes. Setting or removing custom optical properties
+invalidates both. Repeated `apply_radiation_enhancement` calls scale from the
+original solar solution with layer adding and compound with the legacy solver.
 
 ::: photochem._clima.ClimaRadtranWrk
     options:

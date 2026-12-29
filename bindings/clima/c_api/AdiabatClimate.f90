@@ -25,7 +25,23 @@ end subroutine
 !!! subroutine wrappers  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-subroutine adiabatclimate_create_wrapper(ptr, species_file, &
+! Preserve the original C entry point for callers passing the grid switch.
+subroutine adiabatclimate_create_wrapper(ptr, species_file, settings_file, flux_file, &
+                                        data_dir, double_radiative_grid, err) bind(c)
+  type(c_ptr), value, intent(in) :: ptr
+  character(kind=c_char), intent(in) :: species_file(*), settings_file(*), flux_file(*), data_dir(*)
+  logical(c_bool), optional, intent(in) :: double_radiative_grid
+  character(kind=c_char), intent(out) :: err(err_len+1)
+  character(kind=c_char,len=6) :: grid
+  grid = 'double'
+  if (present(double_radiative_grid)) then
+    if (.not.double_radiative_grid) grid = 'single'
+  endif
+  call adiabatclimate_create_with_radiation_wrapper(ptr, species_file, settings_file, flux_file, &
+                                                   data_dir, grid//c_null_char, 'legacy'//c_null_char, err)
+end subroutine
+
+subroutine adiabatclimate_create_with_radiation_wrapper(ptr, species_file, &
                                   settings_file, flux_file, data_dir, radiation_grid, radiation_backend, err) bind(c)
   use clima, only: AdiabatClimate
   type(c_ptr), value, intent(in) :: ptr

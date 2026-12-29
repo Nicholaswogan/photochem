@@ -235,7 +235,7 @@ contains
     case ('legacy')
       if (present(centered)) then
         if (centered) then
-          err = 'Centered thermal emission requires radiation_backend="new"'
+          err = 'Centered thermal emission requires radiation_backend="adding"'
           return
         endif
       endif
@@ -244,7 +244,7 @@ contains
       rad%opw = OpticalPropertiesWork(rad%op, rad%nz)
       rad%opr = OpticalPropertiesResult(rad%op, rad%nz)
       rad%rw = RadiateWork(rad%op%nw, rad%nz)
-    case ('new')
+    case ('adding')
       allocate(rad%adding)
       if (present(centered)) rad%adding%centered = centered
       call read_optical_properties(datadir, species_names, particle_names, s%op, rad%op, lines, err)
@@ -253,7 +253,7 @@ contains
       if (allocated(err)) return
       call init_work(rad%adding%model, nz, rad%adding%work, rad%adding%optics)
     case default
-      err = 'radiation_backend must be "legacy" or "new"'
+      err = 'radiation_backend must be "legacy" or "adding"'
       return
     end select
     
