@@ -25,8 +25,11 @@ module clima_rce_solver
   type :: RCEResult
     logical :: converged=.false.
     integer :: steps=0, rejected=0, radiation_calls=0, linear_solves=0
-    real(dp) :: pseudo_time=0, dt=0, residual=0, top=0
-    real(dp), allocatable :: gaps(:), convective_flux(:)
+    real(dp) :: pseudo_time=0, dt=0
+    real(dp) :: flux_error=0 !! Maximum violation of the steady flux conditions (W/m²).
+    real(dp) :: top_imbalance=0 !! Net downward flux at the model top including internal heating (W/m²).
+    real(dp), allocatable :: temperature_gap(:) !! Temperature excess over a parcel lifted from below (K).
+    real(dp), allocatable :: convective_flux(:) !! Upward convective energy transport (W/m²).
     character(32) :: status='uninitialized'
     integer :: jacobian_columns=0, max_constraint_iterations=0
     type(RCERejections) :: rejections

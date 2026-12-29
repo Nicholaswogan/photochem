@@ -15,6 +15,7 @@ from time import perf_counter
 
 import numpy as np
 
+from photochem.clima import RCEOptions
 from test_stepper import model, check_column
 
 REASONS = ("cycle", "iteration_limit", "linear_solve", "orientation", "predicted_change",
@@ -28,15 +29,15 @@ def run(row):
         n = int(row["nz"])
         c = model(layers=n)
         c.rad.photon_scale_factor = float(row["star"])
-        c.rce.options.max_dlnp = float(row["dlnp"])
+        options = RCEOptions(max_dlnp=float(row["dlnp"]))
         p = np.zeros(7)
         p[:3] = 1.e6 * np.array([row[k] for k in ("water_bar", "carbon_bar", "nitrogen_bar")], float)
         ts = float(row["initial_K"])
         # Get the pressure grid with surface condensation already applied.
-        c.rce.initialize_stepper(p, ts, np.full(n, ts))
+        c.initialize_stepper(p, ts, np.full(n, ts), options=options)
         initial = np.maximum(float(row["floor_K"]), ts * (c.P / c.P_surf)**float(row["exponent"]))
-        c.rce.destroy_stepper()
-        r = c.rce.solve(p, ts, initial)
+        c.destroy_stepper()
+        r = c.solve_rce(p, ts, initial, options=options)
         check_column(c, r, 2)
         delta = c.T_surf - float(row["reference_K"])
         return [r.status, r.steps, r.radiation_calls, r.flux_error, c.T_surf, delta,

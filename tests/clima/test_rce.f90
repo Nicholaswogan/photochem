@@ -1,5 +1,5 @@
 program test_rce
-  use clima, only: dp, AdiabatClimate
+  use clima, only: dp, AdiabatClimate, RCEOptions
   use clima_test_paths, only: fixture_file, data_dir
   use clima_rce_thermo, only: lift_parcel
   use clima_rce_profile, only: RCEColumn, reconstruct
@@ -86,6 +86,7 @@ program test_rce
   ! pure, fully convective column needs only a surface derivative.
   block
     real(dp) :: initial(c%nz),final(c%nz)
+    type(RCEOptions) :: options
     integer :: steps
     c%P_top=100
     c%rad%photon_scale_factor=1.02_dp
@@ -93,7 +94,7 @@ program test_rce
     budget(1)=1.e7_dp
     budget(3)=100
     initial=190
-    call c%initialize_stepper(budget,260._dp,initial,err)
+    call c%initialize_stepper(budget,260._dp,initial,err=err)
     if (allocated(err)) error stop err
     do while (c%rce_result%status=='running')
       call c%step(err)
@@ -104,9 +105,13 @@ program test_rce
     steps=c%rce_result%steps
     if (c%rce_result%radiation_calls/=1+2*steps) error stop 'unneeded derivatives'
     call c%destroy_stepper()
-    call c%solve_rce(budget,260._dp,initial,err)
+    call c%solve_rce(budget,260._dp,initial,options,err)
     if (allocated(err)) error stop err
     if (c%stepper_active().or.c%rce_result%steps/=steps) error stop 'stepper lifetime'
+    associate(res=>c%rce_result)
+      if (any((res%temperature_gap==0).neqv.c%convecting_with_below)) error stop 'temperature gap'
+      if (abs(res%top_imbalance)>res%flux_error.or.res%flux_error>options%flux_atol) error stop 'flux diagnostics'
+    end associate
     if (maxval(abs(c%T-final))>1.e-9_dp) error stop 'mismatched trajectories'
   end block
 

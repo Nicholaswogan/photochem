@@ -247,11 +247,11 @@ module clima_adiabat
   end interface
 
   interface
-    module subroutine initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, err, options)
+    module subroutine initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, options, err)
       class(AdiabatClimate), intent(inout) :: self
       real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
-      character(:), allocatable, intent(out) :: err
       type(RCEOptions), optional, intent(in) :: options
+      character(:), allocatable, intent(out) :: err
     end subroutine
 
     module subroutine step(self, err)
@@ -267,11 +267,11 @@ module clima_adiabat
       class(AdiabatClimate), intent(in) :: self
     end function
 
-    module subroutine solve_rce(self, P_i_surf, T_surf_guess, T_guess, err, options)
+    module subroutine solve_rce(self, P_i_surf, T_surf_guess, T_guess, options, err)
       class(AdiabatClimate), intent(inout) :: self
       real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
-      character(:), allocatable, intent(out) :: err
       type(RCEOptions), optional, intent(in) :: options
+      character(:), allocatable, intent(out) :: err
     end subroutine
 
     module subroutine AdiabatClimate_set_convecting_zones(self, convecting_with_below, err)

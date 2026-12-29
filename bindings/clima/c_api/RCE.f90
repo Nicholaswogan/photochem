@@ -1,3 +1,22 @@
+subroutine clima_rce_defaults(max_steps, flux_atol, dt_initial, jacobian_eps, max_dlnp, &
+                              dt_growth, dt_reduction, max_temperature_change, max_temperature_error) bind(c)
+  use clima, only: RCEOptions
+  integer(c_int), intent(out) :: max_steps
+  real(c_double), intent(out) :: flux_atol, dt_initial, jacobian_eps, max_dlnp
+  real(c_double), intent(out) :: dt_growth, dt_reduction, max_temperature_change, max_temperature_error
+  type(RCEOptions), parameter :: defaults = RCEOptions()
+
+  max_steps = defaults%max_steps
+  flux_atol = defaults%flux_atol
+  dt_initial = defaults%dt_initial
+  jacobian_eps = defaults%jacobian_eps
+  max_dlnp = defaults%max_dlnp
+  dt_growth = defaults%dt_growth
+  dt_reduction = defaults%dt_reduction
+  max_temperature_change = defaults%max_temperature_change
+  max_temperature_error = defaults%max_temperature_error
+end subroutine
+
 subroutine clima_rce_start(ptr,ng,budget,ts,nz,t,max_steps,atol,dt,eps,dlnp, &
                                growth,reduction,max_change,max_error,solve,err) bind(c)
   use clima, only: AdiabatClimate, RCEOptions
@@ -16,9 +35,9 @@ subroutine clima_rce_start(ptr,ng,budget,ts,nz,t,max_steps,atol,dt,eps,dlnp, &
                      dt_growth=growth,dt_reduction=reduction,max_temperature_change=max_change, &
                      max_temperature_error=max_error)
   if (solve) then
-    call c%solve_rce(budget,ts,t,msg,options)
+    call c%solve_rce(budget,ts,t,options,msg)
   else
-    call c%initialize_stepper(budget,ts,t,msg,options)
+    call c%initialize_stepper(budget,ts,t,options,msg)
   endif
   err(1)=c_null_char
   if (allocated(msg)) call copy_string_ftoc(msg,err)
@@ -54,12 +73,12 @@ logical(c_bool) function clima_rce_active(ptr) bind(c)
 end function
 
 subroutine clima_rce_result(ptr,status,steps,rejected,calls,solves,columns,max_iterations,rejections, &
-                                time,dt,residual,top,gaps,flux,has_flux) bind(c)
+                           time,dt,flux_error,top_imbalance,temperature_gap,flux,has_flux) bind(c)
   use clima, only: AdiabatClimate
   type(c_ptr), value :: ptr
   character(c_char), intent(out) :: status(33)
   integer(c_int), intent(out) :: steps,rejected,calls,solves,columns,max_iterations,rejections(8)
-  real(c_double), intent(out) :: time,dt,residual,top,gaps(*),flux(*)
+  real(c_double), intent(out) :: time,dt,flux_error,top_imbalance,temperature_gap(*),flux(*)
   logical(c_bool), intent(out) :: has_flux
   type(AdiabatClimate), pointer :: c
   call c_f_pointer(ptr,c)
@@ -77,9 +96,9 @@ subroutine clima_rce_result(ptr,status,steps,rejected,calls,solves,columns,max_i
     end associate
     time=r%pseudo_time
     dt=r%dt
-    residual=r%residual
-    top=r%top
-    if (allocated(r%gaps)) gaps(:c%nz)=r%gaps
+    flux_error=r%flux_error
+    top_imbalance=r%top_imbalance
+    if (allocated(r%temperature_gap)) temperature_gap(:c%nz)=r%temperature_gap
     has_flux=allocated(r%convective_flux)
     if (has_flux) flux(:c%nz)=r%convective_flux
   end associate

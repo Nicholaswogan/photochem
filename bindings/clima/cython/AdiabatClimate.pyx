@@ -17,12 +17,6 @@ cdef class AdiabatClimate:
 
   cdef wa_pxd.AdiabatClimate *_ptr
   cdef cbool _init_called
-  cdef object _rce_options
-
-  @property
-  def rce(self):
-    """Constrained quasi-time solver. Physical settings must remain fixed while stepping."""
-    return RCE(self)
 
   def __cinit__(self, *args, **kwargs):
     self._init_called = False
@@ -67,7 +61,6 @@ cdef class AdiabatClimate:
     """
 
     self._init_called = True
-    self._rce_options = RCEOptions()
 
     if data_dir == None:
       data_dir_ = photochem_clima_data.DATA_DIR
@@ -476,9 +469,95 @@ cdef class AdiabatClimate:
     if len(err.strip()) > 0:
       raise ClimaException(err.decode("utf-8").strip())
 
+  def solve_rce(self, P_i_surf, T_surf_guess, T_guess, options=None, *, save_history=False):
+    """Solve for radiative-convective equilibrium with the constrained stepper.
+
+    The model retains the last accepted column, including when the solver
+    stalls or reaches its step limit. Check the returned ``result.converged``.
+
+    Parameters
+    ----------
+    P_i_surf : array_like, shape (ng,)
+        Surface pressure budgets in ``species_names`` order (dyn/cm^2).
+    T_surf_guess : float
+        Initial surface temperature (K).
+    T_guess : array_like, shape (nz,)
+        Initial atmospheric temperatures from bottom to top (K).
+    options : RCEOptions, optional
+        Settings copied at initialization. Omit to use the defaults.
+    save_history : bool, optional
+        Record scalar diagnostics at initialization and after each accepted
+        step in the returned result's ``history``.
+
+    Returns
+    -------
+    RCEResult
+        Independent snapshot of the final solver diagnostics.
+    """
+    if not save_history:
+      _start_rce(self._ptr, P_i_surf, T_surf_guess, T_guess, options, True)
+      return self.rce_result
+
+    self.initialize_stepper(P_i_surf, T_surf_guess, T_guess, options)
+    try:
+      samples = []
+      while True:
+        r = self.rce_result
+        if not samples or r.steps != samples[-1].step:
+          samples.append(RCESample(r.steps, r.pseudo_time, r.dt, self.T_surf,
+                                   r.flux_error, r.top_imbalance))
+        if not r.running:
+          return replace(r, history=tuple(samples))
+        self.step()
+    finally:
+      self.destroy_stepper()
+
+  def initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, options=None):
+    """Initialize a constrained RCE integration and publish the initial column.
+
+    Inputs have the same units and ordering as ``solve_rce``. Each integration
+    receives a copy of the supplied ``RCEOptions`` or uses the defaults.
+    Starting from the surface, each layer is raised to its lifted parcel
+    temperature if colder. Keep physical settings fixed and avoid other
+    profile calculations until ``destroy_stepper()``.
+
+    Check ``rce_result.running`` before stepping since the initial profile
+    can already be in equilibrium.
+    """
+    _start_rce(self._ptr, P_i_surf, T_surf_guess, T_guess, options, False)
+
+  def step(self):
+    """Attempt one RCE step, including any internal retries.
+
+    Read ``rce_result`` for updated diagnostics. Continue only while
+    ``rce_result.running`` is true. A stalled step leaves
+    ``rce_result.pseudo_time`` (seconds) unchanged.
+    """
+    cdef char err[ERR_LEN+1]
+    wa_pxd.clima_rce_step(self._ptr, err)
+    if err[0]:
+      raise ClimaException(err.decode())
+
+  def destroy_stepper(self):
+    """Release the RCE workspace and keep the last ``rce_result`` available."""
+    wa_pxd.clima_rce_destroy(self._ptr)
+
+  def stepper_active(self):
+    """Return whether an RCE stepper is allocated, even if it has stopped."""
+    return bool(wa_pxd.clima_rce_active(self._ptr))
+
+  property rce_result:
+    """RCEResult: Independent snapshot of the latest constrained RCE diagnostics.
+
+    Array values are copied. Access before initialization raises ``ClimaException``.
+    Only the return value of ``solve_rce(..., save_history=True)`` includes history.
+    """
+    def __get__(self):
+      return _rce_result(self._ptr)
+
   def RCE(self, ndarray[double, ndim=1] P_i_surf, double T_surf_guess, ndarray[double, ndim=1] T_guess,
           convecting_with_below = None, custom_dry_mix = None):
-    """Solve for full radiative-convective equilibrium.
+    """Solve for radiative-convective equilibrium with the legacy algorithm.
 
     The solution and convective classification are stored in the atmospheric
     state properties. The return value reports convergence; invalid inputs and

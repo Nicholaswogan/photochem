@@ -16,7 +16,7 @@ contains
   end procedure
 
   module procedure solve_rce
-    call self%initialize_stepper(P_i_surf,T_surf_guess,T_guess,err,options)
+    call self%initialize_stepper(P_i_surf,T_surf_guess,T_guess,options,err)
     if (allocated(err)) return
     do while (self%rce_result%status=='running')
       call self%step(err)
@@ -206,15 +206,15 @@ contains
       endif
     enddo
     associate(r=>self%rce_result)
-      r%gaps=s%y(2:)
-      r%top=s%flux(n)
-      r%residual=flux_error(s%y,s%flux)
-      r%converged=r%residual<=s%options%flux_atol
+      r%temperature_gap=s%y(2:)
+      r%top_imbalance=s%flux(n)
+      r%flux_error=flux_error(s%y,s%flux)
+      r%converged=r%flux_error<=s%options%flux_atol
       r%status='running'
       if (r%steps>=s%options%max_steps) r%status='max_steps'
       if (r%converged) then
         r%status='converged'
-        r%convective_flux=merge(max(s%flux(:n-1),0._dp),0._dp,r%gaps==0)
+        r%convective_flux=merge(max(s%flux(:n-1),0._dp),0._dp,r%temperature_gap==0)
       endif
     end associate
   end subroutine

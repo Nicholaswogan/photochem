@@ -42,99 +42,134 @@ def check_column(c, result, stride):
 
 def test_stepper():
     c = model()
-    solver = c.rce
     p = np.array([1.e7, 0., 100., 0., 0., 0., 0.])
     initial = np.full(24, 190.)[::2]
+    assert callable(c.RCE) and not hasattr(c, 'rce')
     with np.testing.assert_raises(clima.ClimaException):
-        solver.step()
+        c.step()
     with np.testing.assert_raises(clima.ClimaException):
-        solver.initialize_stepper(p[:-1], 260., initial)
-    assert not solver.active
+        c.initialize_stepper(p[:-1], 260., initial)
+    with np.testing.assert_raises(TypeError):
+        c.solve_rce(p, 260., initial, options={})
     for key, value in [('dt_growth', .9), ('dt_reduction', 1.), ('dt_reduction', 0.),
                        ('max_temperature_change', float('inf')), ('max_temperature_error', 0.)]:
-        default = getattr(solver.options, key)
-        setattr(solver.options, key, value)
         with np.testing.assert_raises(clima.ClimaException):
-            solver.initialize_stepper(p, 260., initial)
-        setattr(solver.options, key, default)
-    solver.initialize_stepper(p, 260., initial)
-    with np.testing.assert_raises(clima.ClimaException):
-        solver.solve(p, 260., initial)
-    before = solver.result
-    assert before.steps == 0 and before.status == 'running'
-    previous = 0.
-    while solver.result.status == 'running':
-        time = solver.step()
-        r = solver.result
-        assert time == previous + r.dt and r.dt > 0
-        previous = time
+            c.initialize_stepper(p, 260., initial, options=clima.RCEOptions(**{key: value}))
+    assert not c.stepper_active()
+    returned = c.initialize_stepper(p, 260., initial)
+    assert returned is None
+    before = c.rce_result
+    assert isinstance(before, clima.RCEResult)
+    assert before.steps == 0 and before.running and not before.converged
+    for history in (False, True):
+        with np.testing.assert_raises(clima.ClimaException):
+            c.solve_rce(p, 260., initial, save_history=history)
+        assert c.stepper_active()
+    assert before.convective_flux is None
+    assert not np.shares_memory(before.temperature_gap, c.rce_result.temperature_gap)
+    r = before
+    while c.rce_result.running:
+        previous = r.pseudo_time
+        returned = c.step()
+        assert returned is None
+        r = c.rce_result
+        assert isinstance(r, clima.RCEResult)
+        assert r.pseudo_time == previous + r.dt and r.dt > 0
         check_column(c, r, 2)
-    assert solver.converged and before.steps == 0
+    assert r.converged and before.running and before.steps == 0
+    assert c.stepper_active()
+    with np.testing.assert_raises(clima.ClimaException):
+        c.step()
     profile = c.T
-    solver.destroy_stepper()
-    solver.destroy_stepper()
-    assert not solver.active
-    assert solver.result.converged
-    full = c.rce.solve(p, 260., initial)
+    c.destroy_stepper()
+    c.destroy_stepper()
+    assert not c.stepper_active()
+    assert c.rce_result.converged
+    # Explicit defaults must reproduce manual integration with options omitted.
+    full = c.solve_rce(p, 260., initial, options=clima.RCEOptions())
+    assert isinstance(full, clima.RCEResult) and not c.stepper_active()
     assert full.converged and full.steps == r.steps
-    assert full.pseudo_time == previous
+    assert full.pseudo_time == r.pseudo_time
     np.testing.assert_allclose(c.T, profile, rtol=1e-11)
-    restart = solver.solve(p, c.T_surf, c.T)
+    c.initialize_stepper(p, c.T_surf, c.T)
+    ready = c.rce_result
+    assert ready.converged and not ready.running and ready.steps == 0
+    c.destroy_stepper()
+    restart = c.solve_rce(p, c.T_surf, c.T, save_history=True)
     assert restart.converged and restart.steps == 0
+    assert len(restart.history) == 1 and restart.history[0].step == 0
     assert restart.jacobian_columns == restart.max_constraint_iterations == 0
     assert sum(restart.rejections.values()) == 0
 
     # A tight reconstruction limit forces retries, with the same derivative
     # column reused until a step succeeds. Only accepted steps grow the dt.
-    solver.options.max_steps = 2
-    solver.options.max_temperature_error = .001
-    solver.options.dt_growth = 1.5
-    result = solver.solve(p, 300., np.full(12, 150.), save_history=True)
+    options = clima.RCEOptions(max_steps=2, max_temperature_error=.001, dt_growth=1.5)
+    result = c.solve_rce(p, 300., np.full(12, 150.), options=options, save_history=True)
     assert result.rejections['temperature_error'] > 0
     assert result.jacobian_columns == result.steps == 2
-    assert result.dt == (solver.options.dt_initial * solver.options.dt_growth
-                         * solver.options.dt_reduction**result.rejected)
+    assert result.dt == options.dt_initial * options.dt_growth * options.dt_reduction**result.rejected
     check_column(c, result, 2)
+
+
+def test_initial_temperature_gaps():
+    c = model()
+    p = [0., 0., 1.e6, 0., 0., 0., 0.]  # Dry N2
+    guess = np.full(12, 260.)
+    guess[:2] = [150., 200.]
+    original = guess.copy()
+    c.initialize_stepper(p, 300., guess)
+    result = c.rce_result
+    assert result.steps == 0 and result.pseudo_time == 0.
+    assert c.T_surf == 300.
+    np.testing.assert_array_equal(guess, original)
+    # Layer two only needs warming because the first lift warmed layer one.
+    assert np.all(c.T[:2] > guess[:2])
+    assert np.all(result.temperature_gap[:2] == 0.)
+    np.testing.assert_allclose(c.T[2:], guess[2:])
+    assert np.all(result.temperature_gap[2:] > 0.)
+    c.destroy_stepper()
 
 
 def test_limit_and_single_grid():
     c = model(False)
     c.surface_heat_flow = 1000.
-    c.rce.options.max_steps = 1
-    c.rce.options.max_temperature_change = 1.
-    c.rce.options.dt_reduction = .5
+    options = clima.RCEOptions(max_steps=1, max_temperature_change=1., dt_reduction=.5)
     p = [0., 1.e4, 1.e6, 0., 0., 0., 0.]
-    result = c.rce.solve(p, 300., np.full(12, 200.), save_history=True)
+    result = c.solve_rce(p, 300., np.full(12, 200.), options=options, save_history=True)
     assert len(result.history) == 2 and result.history[-1].T_surf == c.T_surf
+    assert c.rce_result.history == ()
     assert result.status == 'max_steps' and result.steps == 1
+    assert not result.running and not result.converged
     assert result.rejections['predicted_change'] > 0
-    assert result.dt == c.rce.options.dt_initial * .5**result.rejected
+    assert result.dt == options.dt_initial * .5**result.rejected
     assert abs(c.T_surf - 300.) <= 1.
-    assert not c.rce.active
+    assert not c.stepper_active()
     check_column(c, result, 1)
-    c.rce.options.max_steps = 0
+    options.max_steps = 0
     with np.testing.assert_raises(clima.ClimaException):
-        c.rce.solve(p, 300., c.T)
+        c.solve_rce(p, 300., c.T, options=options)
 
 
 def test_stalled_and_restart():
     c = model()
-    s = c.rce
     with np.testing.assert_raises(clima.ClimaException):
-        _ = s.result
+        _ = c.rce_result
     p = [1.e7, 0., 100., 0., 0., 0., 0.]
-    s.options.dt_initial = 1.e-8  # below the integration cutoff
-    s.initialize_stepper(p, 260., np.full(12, 190.))
-    s.options.dt_initial = 1.e5  # applies to the next integration
+    options = clima.RCEOptions(dt_initial=1.e-8)  # below the integration cutoff
+    c.initialize_stepper(p, 260., np.full(12, 190.), options=options)
+    options.dt_initial = clima.RCEOptions().dt_initial  # the running stepper has its own copy
     initial = c.T
-    assert s.step() == 0.
-    assert s.result.status == 'stalled' and s.result.steps == 0
+    c.step()
+    result = c.rce_result
+    assert result.status == 'stalled' and result.steps == 0 and result.pseudo_time == 0.
+    assert not result.running and not result.converged
     np.testing.assert_array_equal(c.T, initial)
-    check_column(c, s.result, 2)
+    check_column(c, result, 2)
     with np.testing.assert_raises(clima.ClimaException):
-        s.step()
-    s.destroy_stepper()
-    assert s.solve(p, c.T_surf, c.T).converged
+        c.step()
+    c.destroy_stepper()
+    options.max_steps = 0  # omitting options must use fresh defaults
+    assert c.solve_rce(p, c.T_surf, c.T).converged
 
 
 def test_two_vapors():
@@ -142,7 +177,7 @@ def test_two_vapors():
     c.rad.photon_scale_factor = 0.4
     p = [270.e6, 5.e6, 1.e6, 0., 0., 0., 0.]
     guess = np.maximum(150., 245. * (100. / 6.e6)**((np.arange(20) + .5)*.16/20))
-    result = c.rce.solve(p, 245., guess)
+    result = c.solve_rce(p, 245., guess)
     assert result.converged and abs(c.T_surf - 251.023) < .05
     check_column(c, result, 2)
     # Simultaneous rainout reduces both vapor abundances relative to N2.
@@ -155,10 +190,10 @@ def test_repelling_branch():
     # step would return to that root from either side.
     c = model(layers=20)
     c.rad.photon_scale_factor = 1.02
-    c.rce.options.dt_initial = 1.e15
+    options = clima.RCEOptions(dt_initial=1.e15)
     p = [1.e7, 0., 100., 0., 0., 0., 0.]
     for start, target in [(327.4, 263.924), (327.7, 419.138)]:
-        r = c.rce.solve(p, start, np.full(20, 150.))
+        r = c.solve_rce(p, start, np.full(20, 150.), options=options)
         assert r.converged and r.rejections['orientation'] > 0
         assert r.max_constraint_iterations >= 1
         assert r.jacobian_columns >= r.steps
@@ -168,6 +203,7 @@ def test_repelling_branch():
 
 if __name__ == '__main__':
     test_stepper()
+    test_initial_temperature_gaps()
     test_limit_and_single_grid()
     test_stalled_and_restart()
     test_two_vapors()
