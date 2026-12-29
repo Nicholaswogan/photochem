@@ -285,6 +285,27 @@ module clima_radtran_types
     enumerator :: SolarChannel, IRChannel
   end enum
 
+  !> Radiative-transfer results for one spectral channel.
+  !!
+  !! Vertical index 1 is the lower boundary and index `nz+1` is the
+  !! top-of-atmosphere boundary. Spectral indices follow the corresponding
+  !! `RTChannel` bins.
+  type :: ClimaRadtranWrk
+
+    !> Upward and downward spectral flux densities at layer boundaries, shape
+    !! `(nz+1,nw)` (mW/m^2/Hz).
+    real(dp), allocatable :: fup_a(:,:), fdn_a(:,:)
+    !> Upward and downward spectrally integrated fluxes at layer boundaries,
+    !! shape `(nz+1)` (mW/m^2).
+    real(dp), allocatable :: fup_n(:), fdn_n(:)
+    !> Mean photon intensity, shape `(nz+1,nw)` (photons/cm^2/s). Only populated
+    !! for solar radiative transfer.
+    real(dp), allocatable :: amean(:,:)
+    !> Band optical thickness, shape `(nz,nw)` (dimensionless).
+    real(dp), allocatable :: tau_band(:,:)
+
+  end type
+
   !> Spectral-grid metadata for one radiative-transfer channel.
   type :: RTChannel
     integer :: channel_type !! `SolarChannel` or `IRChannel`.

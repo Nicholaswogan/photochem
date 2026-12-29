@@ -3,6 +3,7 @@ program test
   implicit none
 
   call test_linear_extrapolation()
+  call test_layer_adding()
   call test_mixing([0.2d0,0.3d0,0.5d0])
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
   call test_Radtran()
@@ -10,6 +11,36 @@ program test
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
+
+  subroutine test_layer_adding()
+    use ieee_arithmetic, only: ieee_is_finite
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    type(SlabWork) :: work
+    real(dp) :: optical_depth(2), omega(2), g(2), source(3), up(3), down(3), photons(3), reflected(3), mu
+    integer :: i
+    call init_slabs(work,2)
+    optical_depth = [0._dp,1.e3_dp]
+    source = 2
+    omega = 0
+    g = 0
+    call thermal_transfer(work,2,optical_depth,omega,g,1._dp,.true.,1.e-6_dp,source,up,down)
+    if (maxval(abs(up-2*pi)) > 1.e-12_dp .or. any(down(:2) /= 0) .or. abs(down(3)-2*pi) > 1.e-12_dp) &
+      error stop 'Transparent and opaque isothermal layers'
+    optical_depth = [0.2_dp,2._dp]
+    omega = 1
+    call solar_transfer(work,2,optical_depth,omega,g,0.5_dp,1._dp,photons,up,down)
+    if (maxval(abs(up-down)) > 1.e-12_dp) error stop 'Conservative scattering over a reflecting surface'
+    omega = 0.5_dp
+    do i = 1,3
+      ! At mu = sqrt(2/3) the direct and diffuse attenuation rates coincide.
+      mu = sqrt(2._dp/3) + (i-2)*1.e-6_dp
+      call solar_transfer(work,2,optical_depth,omega,g,mu,0.2_dp,photons,up,down)
+      if (any(.not.ieee_is_finite(up+down+photons))) error stop 'Nonfinite resonant beam'
+      reflected(i) = up(1)
+    enddo
+    if (abs(reflected(2)-0.5_dp*(reflected(1)+reflected(3))) > 1.e-10_dp) error stop 'Discontinuous beam'
+  end subroutine
 
   subroutine test_mixing(weights)
     use clima_const, only: dp

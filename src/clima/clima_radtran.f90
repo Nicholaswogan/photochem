@@ -1,6 +1,7 @@
 module clima_radtran
   use clima_const, only: dp, s_str_len
   use clima_radtran_types, only: OpticalProperties, OpticalPropertiesWork, OpticalPropertiesResult
+  use clima_radtran_types, only: ClimaRadtranWrk
   use clima_radtran_types, only: RTChannel, RadiateWork, TAU_MODE_DZ, TAU_MODE_DLOG10P
   implicit none
   private
@@ -8,27 +9,6 @@ module clima_radtran
   public :: ClimaRadtranWrk ! Work type that holds results
   public :: Radtran ! IR and solar radiative transfer
   public :: TAU_MODE_DZ, TAU_MODE_DLOG10P
-  
-  !> Radiative-transfer results for one spectral channel.
-  !!
-  !! Vertical index 1 is the lower boundary and index `nz+1` is the
-  !! top-of-atmosphere boundary. Spectral indices follow the corresponding
-  !! `RTChannel` bins.
-  type :: ClimaRadtranWrk
-    
-    !> Upward and downward spectral flux densities at layer boundaries, shape
-    !! `(nz+1,nw)` (mW/m^2/Hz).
-    real(dp), allocatable :: fup_a(:,:), fdn_a(:,:)
-    !> Upward and downward spectrally integrated fluxes at layer boundaries,
-    !! shape `(nz+1)` (mW/m^2).
-    real(dp), allocatable :: fup_n(:), fdn_n(:)
-    !> Mean photon intensity, shape `(nz+1,nw)` (photons/cm^2/s). Only populated
-    !! for solar radiative transfer.
-    real(dp), allocatable :: amean(:,:)
-    !> Band optical thickness, shape `(nz,nw)` (dimensionless).
-    real(dp), allocatable :: tau_band(:,:)
-    
-  end type
   
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !!! IR and Solar Radiative Transfer !!!
