@@ -52,6 +52,12 @@ contains
     allocate(s)
     if (present(options)) s%options=options
     associate(o=>s%options)
+      if (.not.all(ieee_is_finite([o%dt_growth,o%dt_reduction,o%max_temperature_change,o%max_temperature_error])).or. &
+          o%dt_growth<1.or.o%dt_reduction<=0.or.o%dt_reduction>=1.or. &
+          o%max_temperature_change<=0.or.o%max_temperature_error<=0) then
+        err='RCE requires dt_growth >= 1, 0 < dt_reduction < 1 and positive finite temperature limits'
+        return
+      endif
       if (.not.all(ieee_is_finite([o%flux_atol,o%dt_initial,o%jacobian_eps,o%max_dlnp])).or. &
           o%max_steps<1.or.o%flux_atol<=0.or.o%dt_initial<=0.or.o%jacobian_eps<=0.or. &
           o%max_dlnp<1.e-5_dp.or.o%max_dlnp>0.1_dp) then

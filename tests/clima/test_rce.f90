@@ -3,7 +3,7 @@ program test_rce
   use clima_test_paths, only: fixture_file, data_dir
   use clima_rce_thermo, only: lift_parcel
   use clima_rce_profile, only: RCEColumn, reconstruct
-  use clima_rce_solver, only: storage_column, solve_face
+  use clima_rce_solver, only: storage_column, solve_face, advance, RCEStepper, RCEResult
   use clima_const, only: Rgas
   use clima_eqns, only: heat_capacity_eval
   implicit none
@@ -79,6 +79,8 @@ program test_rce
   if (maxval(abs(sum(col%x,dim=1)-1))>1.e-12_dp) error stop 'column normalization'
   if (maxval(abs(budget-col%condensed-col%p(1)*col%x(:,1)))>1.e-6_dp) error stop 'surface budget'
   call test_faces()
+  call test_small_gap()
+  call test_retries()
 
   ! The public entry points exercise the same implicit step. A nearly
   ! pure, fully convective column needs only a surface derivative.
@@ -109,6 +111,76 @@ program test_rce
   end block
 
 contains
+  subroutine test_small_gap()
+    real(dp) :: state(2),flux(2),a(2,2),mass(2,2),z(2),w(2),dt
+    logical :: free(2),change(2),orientation,ok
+    a=0
+    mass=reshape([1.e6_dp,2.e6_dp,0._dp,1.e6_dp],[2,2])
+    dt=2.e-4_dp
+    state=[300._dp,2.e-10_dp]
+    flux=[2._dp,0._dp]
+    free=.true.
+    ! The open solution has a -6e-10 K gap. Clipping it would introduce
+    ! a 3 W/m^2 top imbalance. Closing it changes the surface increment.
+    call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
+    if (.not.ok.or..not.change(2)) error stop 'tiny negative gap must close'
+    free(2)=.false.
+    call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
+    if (.not.ok.or.any(change).or.z(2)/=0) error stop 'closed gap'
+    if (maxval(abs(w-[1.5_dp,0._dp]))>1.e-10_dp) error stop 'closed flux'
+    if (maxval(abs(flux-matmul(mass,z-state)/dt-w))>1.e-3_dp) error stop 'step imbalance'
+
+    ! At zero gap and zero flux either assignment is valid.
+    state(2)=0
+    flux=0
+    call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
+    if (.not.ok.or.any(change).or.any(z/=state).or.any(w/=0)) error stop 'neutral tie'
+    free(2)=.true.
+    call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
+    if (.not.ok.or.any(change).or.any(z/=state).or.any(w/=0)) error stop 'open tie'
+  end subroutine
+
+  subroutine test_retries()
+    type(RCEStepper) :: s
+    type(RCEResult) :: result
+    character(:), allocatable :: msg
+    logical :: valid
+    ! With unit capacities and top flux 2*gap, dt=1 cycles between
+    ! faces, dt=1/2 is singular on the open face, dt=1/4 succeeds.
+    s%y=[300._dp,0._dp]
+    s%flux=[-1._dp,0._dp]
+    s%capacity=[1._dp,1._dp]
+    allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2))
+    call simple_column(s%y,s%current,valid)
+    s%dt=1
+    s%options%dt_reduction=0.5_dp
+    s%options%dt_growth=3
+    s%options%jacobian_eps=1
+    call advance(s,result,simple_column,simple_flux,msg)
+    if (allocated(msg)) error stop msg
+    if (result%steps/=1.or.result%dt/=0.25_dp.or.s%dt/=0.75_dp) error stop 'retry timestep'
+    if (result%rejected/=2.or.result%rejections%cycle/=1.or.result%rejections%linear_solve/=1) error stop 'reasons'
+    if (result%max_constraint_iterations/=2.or.result%linear_solves/=6) error stop 'constraint counts'
+    if (result%jacobian_columns/=2.or.result%radiation_calls/=3) error stop 'reuse on retry'
+    if (any(s%y/=[299.75_dp,1._dp])) error stop 'retry state'
+  end subroutine
+
+  subroutine simple_column(state,column,valid)
+    real(dp), intent(inout) :: state(:)
+    type(RCEColumn), intent(inout) :: column
+    logical, intent(out) :: valid
+    column%t=[state(1),state(1)+state(2)]
+    valid=.true.
+  end subroutine
+
+  subroutine simple_flux(column,flux,capacity,msg)
+    type(RCEColumn), intent(in) :: column
+    real(dp), intent(out) :: flux(:),capacity(:)
+    character(:), allocatable, intent(out) :: msg
+    flux=[-1._dp,2*(column%t(2)-column%t(1))]
+    capacity=1
+  end subroutine
+
   subroutine test_faces()
     real(dp) :: state(3),flux(3),a(3,3),mass(3,3),z(3),w(3),storage(3)
     logical :: free(3),change(3),orientation,ok

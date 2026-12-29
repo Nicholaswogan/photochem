@@ -12,6 +12,14 @@ module clima_rce_solver
     real(dp) :: dt_initial=1.e5_dp ! pseudo-seconds
     real(dp) :: jacobian_eps=0.02_dp ! K
     real(dp) :: max_dlnp=0.01_dp ! parcel substep
+    real(dp) :: dt_growth=2._dp, dt_reduction=0.25_dp
+    real(dp) :: max_temperature_change=40._dp, max_temperature_error=5._dp ! K
+  end type
+
+  ! One count per rejected attempt, assigned to the first failed check.
+  type, public :: RCERejections
+    integer :: cycle=0, iteration_limit=0, linear_solve=0, orientation=0
+    integer :: predicted_change=0, reconstruction=0, temperature_change=0, temperature_error=0
   end type
 
   type :: RCEResult
@@ -20,6 +28,8 @@ module clima_rce_solver
     real(dp) :: pseudo_time=0, dt=0, residual=0, top=0
     real(dp), allocatable :: gaps(:), convective_flux(:)
     character(32) :: status='uninitialized'
+    integer :: jacobian_columns=0, max_constraint_iterations=0
+    type(RCERejections) :: rejections
   end type
 
   type :: RCEStepper
@@ -89,7 +99,7 @@ contains
     logical, intent(out) :: change(:),oriented,ok
     integer :: idx(size(y)),row(size(y)),pivot(size(y)),j,k,m,n,info,sign_det
     real(dp) :: a(count(free),count(free)),rhs(count(free),1),dy(size(y))
-    real(dp), parameter :: tol=1.e-9_dp
+    real(dp), parameter :: flux_tol=1.e-9_dp ! W/m^2
 
     n=size(y)
     ok=.false.
@@ -111,9 +121,10 @@ contains
     z=y+dy
     w=f+matmul(jac,dy)-matmul(mass,dy)/dt
     if (.not.all(ieee_is_finite(w))) return
-    change=merge(z < -tol,w(row) < -tol,free)
+    ! Even a tiny negative gap can carry a large storage term M*gap/dt.
+    ! Close it and solve again so z and w satisfy the same energy equations.
+    change=merge(z < 0,w(row) < -flux_tol,free)
     change(1)=.false.
-    z(2:)=max(0._dp,z(2:))
     ! With the total balance first every storage-only face has negative
     ! determinant. A reversal implies a singularity along this frozen face.
     sign_det=1
@@ -145,7 +156,10 @@ contains
       free=s%y>0
       good=.false.
       do it=1,size(seen,2)
-        if (any(all(seen(:,:it-1).eqv.spread(free,2,it-1),dim=1))) exit
+        if (any(all(seen(:,:it-1).eqv.spread(free,2,it-1),dim=1))) then
+          result%rejections%cycle=result%rejections%cycle+1
+          exit
+        endif
         seen(:,it)=free
         do j=1,n
           if (.not.free(j).or.loaded(j)) cycle
@@ -178,25 +192,42 @@ contains
           s%jac(:,j)=(f-s%flux)/eps
           call storage_column(j,s%capacity,s%tangent(:,j),s%mass(:,j))
           loaded(j)=.true.
+          result%jacobian_columns=result%jacobian_columns+1
         enddo
         call solve_face(s%y,s%flux,s%jac,s%mass,s%dt,free,z,w,change,oriented,good)
         result%linear_solves=result%linear_solves+1
-        if (.not.good) exit
+        result%max_constraint_iterations=max(result%max_constraint_iterations,it)
+        if (.not.good) then
+          result%rejections%linear_solve=result%rejections%linear_solve+1
+          exit
+        endif
         if (.not.any(change)) then
           good=oriented
+          if (.not.oriented) result%rejections%orientation=result%rejections%orientation+1
           exit
         endif
         free=free.neqv.change
         good=.false.
       enddo
 
+      if (it>size(seen,2)) result%rejections%iteration_limit=result%rejections%iteration_limit+1
+
       if (good) then
         pred=matmul(s%tangent,z-s%y)
-        good=maxval(abs(pred))<=40
+        good=maxval(abs(pred))<=s%options%max_temperature_change
+        if (.not.good) result%rejections%predicted_change=result%rejections%predicted_change+1
       endif
-      if (good) call decode(z,s%trial,good)
       if (good) then
-        good=maxval(abs(s%trial%t-s%current%t))<=40.and.maxval(abs(s%trial%t-s%current%t-pred))<=5
+        call decode(z,s%trial,good)
+        if (.not.good) result%rejections%reconstruction=result%rejections%reconstruction+1
+      endif
+      if (good) then
+        good=maxval(abs(s%trial%t-s%current%t))<=s%options%max_temperature_change
+        if (.not.good) result%rejections%temperature_change=result%rejections%temperature_change+1
+      endif
+      if (good) then
+        good=maxval(abs(s%trial%t-s%current%t-pred))<=s%options%max_temperature_error
+        if (.not.good) result%rejections%temperature_error=result%rejections%temperature_error+1
       endif
       if (good) then
         result%radiation_calls=result%radiation_calls+1
@@ -212,11 +243,11 @@ contains
           r%pseudo_time=r%pseudo_time+s%dt
           r%convective_flux=merge(max(w(:n-1),0._dp),0._dp,z(2:)==0)
         end associate
-        s%dt=min(1.e15_dp,2*s%dt)
+        s%dt=min(1.e15_dp,s%options%dt_growth*s%dt)
         return
       endif
       result%rejected=result%rejected+1
-      s%dt=s%dt/4
+      s%dt=s%dt*s%options%dt_reduction
     enddo
     result%status='stalled'
   end subroutine

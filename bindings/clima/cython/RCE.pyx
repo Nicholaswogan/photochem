@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from collections import namedtuple
 
 RCESample = namedtuple("RCESample", "step pseudo_time dt T_surf flux_error top_imbalance")
@@ -11,6 +11,10 @@ class RCEOptions:
   dt_initial: float = 1.e5
   jacobian_eps: float = 0.02
   max_dlnp: float = 0.01
+  dt_growth: float = 2.0
+  dt_reduction: float = 0.25
+  max_temperature_change: float = 40.0
+  max_temperature_error: float = 5.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -34,6 +38,9 @@ class RCEResult:
   temperature_gap: object
   convective_flux: object
   history: tuple = ()
+  jacobian_columns: int = 0
+  max_constraint_iterations: int = 0
+  rejections: dict = field(default_factory=dict)
 
   @property
   def converged(self):
@@ -63,7 +70,8 @@ cdef class RCE:
   @property
   def result(self):
     """Return an independent snapshot, including copies of array diagnostics."""
-    cdef int n, steps, rejected, calls, solves
+    cdef int n, steps, rejected, calls, solves, columns, max_iterations
+    cdef int counts[8]
     cdef double time, dt, residual, top
     cdef cbool has_flux
     cdef char status[33]
@@ -71,12 +79,17 @@ cdef class RCE:
     cdef ndarray gaps = np.empty(n)
     cdef ndarray flux = np.empty(n)
     wa_pxd.clima_rce_result(self.model._ptr, status, &steps, &rejected, &calls, &solves,
-                            &time, &dt, &residual, &top, <double *>gaps.data,
+                            &columns, &max_iterations, counts, &time, &dt, &residual, &top, <double *>gaps.data,
                             <double *>flux.data, &has_flux)
     if status == b'uninitialized':
       raise ClimaException('No RCE stepper result is available.')
     return RCEResult(status.decode(), steps, rejected, calls, solves, time, dt,
-                     residual, top, gaps, flux if has_flux else None)
+                     residual, top, gaps, flux if has_flux else None,
+                     jacobian_columns=columns, max_constraint_iterations=max_iterations,
+                     rejections=dict(cycle=counts[0], iteration_limit=counts[1],
+                                     linear_solve=counts[2], orientation=counts[3],
+                                     predicted_change=counts[4], reconstruction=counts[5],
+                                     temperature_change=counts[6], temperature_error=counts[7]))
 
   @property
   def converged(self):
@@ -89,7 +102,8 @@ cdef class RCE:
     o = self.options
     wa_pxd.clima_rce_start(self.model._ptr, p.shape[0], <double *>p.data, ts,
                            t.shape[0], <double *>t.data, o.max_steps, o.flux_atol,
-                           o.dt_initial, o.jacobian_eps, o.max_dlnp, solve, err)
+                           o.dt_initial, o.jacobian_eps, o.max_dlnp, o.dt_growth, o.dt_reduction,
+                           o.max_temperature_change, o.max_temperature_error, solve, err)
     if err[0]:
       raise ClimaException(err.decode())
 

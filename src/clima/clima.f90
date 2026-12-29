@@ -11,6 +11,6 @@ module clima
 
   ! Adiabatic climate model
   use clima_adiabat, only: AdiabatClimate 
-  use clima_rce_solver, only: RCEOptions, RCEResult
+  use clima_rce_solver, only: RCEOptions, RCEResult, RCERejections
 
 end module

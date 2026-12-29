@@ -17,6 +17,10 @@ import numpy as np
 
 from test_stepper import model, check_column
 
+REASONS = ("cycle", "iteration_limit", "linear_solve", "orientation", "predicted_change",
+           "reconstruction", "temperature_change", "temperature_error")
+DIAGNOSTICS = ("rejected", "linear_solves", "jacobian_columns", "max_constraint_iterations", *REASONS)
+
 
 def run(row):
     start = perf_counter()
@@ -36,9 +40,10 @@ def run(row):
         check_column(c, r, 2)
         delta = c.T_surf - float(row["reference_K"])
         return [r.status, r.steps, r.radiation_calls, r.flux_error, c.T_surf, delta,
-                round(perf_counter() - start, 3), ""]
+                round(perf_counter() - start, 3), "", r.rejected, r.linear_solves, r.jacobian_columns,
+                r.max_constraint_iterations, *(r.rejections[key] for key in REASONS)]
     except Exception as exc:
-        return ["error", "", "", "", "", "", "", repr(exc)]
+        return ["error", "", "", "", "", "", "", repr(exc)] + [""] * len(DIAGNOSTICS)
 
 
 if __name__ == "__main__":
@@ -49,7 +54,7 @@ if __name__ == "__main__":
     with Path(__file__).with_name("rce_cases.csv").open() as f:
         rows = [r for r in csv.DictReader(f) if not args.suite or r["suite"] == args.suite]
     out = csv.writer(sys.stdout, lineterminator="\n")
-    out.writerow([*rows[0], "status", "steps", "calls", "residual", "Ts", "delta_K", "seconds", "error"])
+    out.writerow([*rows[0], "status", "steps", "calls", "residual", "Ts", "delta_K", "seconds", "error", *DIAGNOSTICS])
     failed = 0
     with get_context("spawn").Pool(args.jobs) as pool:
         for row, result in zip(rows, pool.imap(run, rows)):

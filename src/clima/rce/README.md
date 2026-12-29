@@ -72,10 +72,13 @@ $$
 Here $J=\partial F/\partial y$ includes composition, opacity and changing
 surface pressure. Start each linearization with the positive gaps free.
 Solve the top equation and the flux equations for the free gaps, with all
-other new gaps zero. Pivot any negative free gap or negative constrained
-transport, requesting missing derivative columns immediately. A cycle or
-singular solve rejects the trial timestep. The face is reconsidered on every
-step. At equilibrium recompute the test from the actual radiative fluxes.
+other new gaps zero. Close every strictly negative free gap and reopen
+interfaces with constrained transport below $-10^{-9}$ W/m², requesting
+missing derivative columns as needed. When $M/\Delta t$ is large, clipping
+even a tiny negative gap to zero can change the energy balance appreciably.
+Solve again on the new face to keep storage and flux consistent. A cycle
+or singular solve rejects the trial timestep. The face is reconsidered on
+every step. At equilibrium recompute the test from the actual radiative fluxes.
 
 For $K=\partial T/\partial y$, form the cumulative storage
 $M_{kj}=\sum_{i=j}^{k} C_i K_{ij}$ with layer heat capacities in J/m²/K.
@@ -98,6 +101,6 @@ termination of the pivot iteration or uniqueness of climate equilibrium.
 A reversal of the selected determinant sign rejects a large step that has
 crossed a singularity on that face. An even number of crossings can escape
 this check. The 40 K change limit, 5 K reconstruction error limit, doubling
-and quartering of timesteps are empirical controls. The integration omits
-the full energy budget of moving mass and surface reservoirs. Interpret the
-trajectory as numerical continuation.
+and quartering of timesteps are configurable empirical defaults. The
+integration omits the full energy budget of moving mass and surface
+reservoirs. Interpret the trajectory as numerical continuation.
