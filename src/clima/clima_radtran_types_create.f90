@@ -271,18 +271,19 @@ contains
   
   module function create_OpticalProperties(datadir, species_names, &
                                            particle_names, sop, err) result(op)
+    use clima_types, only: SettingsOpacity
+    character(*), intent(in) :: datadir, species_names(:), particle_names(:)
+    type(SettingsOpacity), intent(in) :: sop
+    character(:), allocatable, intent(out) :: err
+    type(OpticalProperties) :: op
+
+    call read_optical_properties(datadir, species_names, particle_names, sop, op, err=err)
+  end function
+
+  module procedure read_optical_properties
     use fortran_yaml_c, only: YamlFile
     use futils, only: is_close
     use clima_const, only: c_light, s_str_len
-    use clima_types, only: SettingsOpacity
-    character(*), intent(in) :: datadir
-    character(*), intent(in) :: species_names(:)
-    character(*), intent(in) :: particle_names(:)
-    type(SettingsOpacity), intent(in) :: sop
-    character(:), allocatable, intent(out) :: err
-    
-    type(OpticalProperties) :: op
-    
     character(:), allocatable :: filename
     integer :: i, j, ind1, ind2
     type(type_dictionary), pointer :: root_dict
@@ -342,6 +343,7 @@ contains
       endif
       
       allocate(op%k(op%nk))
+      if (present(lines)) allocate(lines(op%nk), op%custom)
       
       do i = 1,op%nk
         filename = datadir//"/kdistributions/"//trim(tmp_str_list(i))//".h5"
@@ -351,7 +353,11 @@ contains
                 '"k-distributions" is not in the list of species.'
           return
         endif
-        op%k(i) = create_Ktable(filename, ind1, wavl_save, err)
+        if (present(lines)) then
+          op%k(i) = create_Ktable(filename, ind1, wavl_save, lines(i), err)
+        else
+          op%k(i) = create_Ktable(filename, ind1, wavl_save, err=err)
+        endif
         if (allocated(err)) return
         
         if (i == 1) then
@@ -642,8 +648,8 @@ contains
       if (allocated(err)) return
     endif
     
-  end function
-  
+  end procedure
+
   subroutine read_wavl(filename, channel_type, wavl, err)
     use h5fortran
     
@@ -1262,7 +1268,7 @@ contains
 
   end subroutine
   
-  function create_Ktable(filename, sp_ind, wavl, err) result(k)
+  function create_Ktable(filename, sp_ind, wavl, lines, err) result(k)
     use h5fortran
     use futils, only: is_close
     use clima_eqns, only: weights_to_bins
@@ -1273,6 +1279,7 @@ contains
     character(:), allocatable, intent(out) :: err
     
     type(Ktable) :: k
+    type(LineCoefficients), optional, intent(out) :: lines
     
     type(hdf5_file) :: h
     integer(HSIZE_T), allocatable :: dims(:)
@@ -1351,22 +1358,30 @@ contains
 
     call h%close()
 
-    ! Initialize interpolators.
-    allocate(k%log10k(k%ngauss,k%nwav))
-    do i = 1,k%nwav
-      do j = 1,k%ngauss
-        call k%log10k(j,i)%initialize(k%log10P, k%temp, log10k(j,:,:,i), iflag)
-        if (iflag /= 0) then
-          if (allocated(read_err)) deallocate(read_err)
-          allocate(character(3)::read_err)
-          write(read_err,'(i3)') iflag
-          err = 'Failed to initialize interpolator for "'//filename//'"'// &
-                '. Error code: '//read_err
-          return
-        endif
+    if (any(shape(log10k) /= [k%ngauss,k%npress,k%ntemp,k%nwav])) then
+      err = 'Inconsistent log10k dimensions in "'//filename//'"'
+      return
+    endif
+    if (present(lines)) then
+      call move_alloc(log10k, lines%logk)
+    else
+      ! Initialize interpolators.
+      allocate(k%log10k(k%ngauss,k%nwav))
+      do i = 1,k%nwav
+        do j = 1,k%ngauss
+          call k%log10k(j,i)%initialize(k%log10P, k%temp, log10k(j,:,:,i), iflag)
+          if (iflag /= 0) then
+            if (allocated(read_err)) deallocate(read_err)
+            allocate(character(3)::read_err)
+            write(read_err,'(i3)') iflag
+            err = 'Failed to initialize interpolator for "'//filename//'"'// &
+                  '. Error code: '//read_err
+            return
+          endif
+        enddo
       enddo
-    enddo
-    
+    endif
+
     k%sp_ind = sp_ind
     
     k%log10P_min = minval(k%log10P)

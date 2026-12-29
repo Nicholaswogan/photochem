@@ -97,7 +97,18 @@ module clima_radtran_types
     real(dp), allocatable :: wbin_e(:) ! (nbin+1)
   end type
   
+  ! Packed input for the layer-adding backend, in native HDF5 order.
+  type :: LineCoefficients
+    real(dp), allocatable :: logk(:,:,:,:)  ! quadrature, pressure, temperature, band
+  end type
+
+  type :: CustomOptics
+    integer :: mode = TAU_MODE_DZ
+    real(dp), allocatable :: logp(:), extinction(:,:), albedo(:,:), asymmetry(:,:)
+  end type
+
   type :: OpticalProperties
+    type(CustomOptics), allocatable :: custom
     integer :: nw
     real(dp), allocatable :: wavl(:)
     real(dp), allocatable :: freq(:)
@@ -145,6 +156,15 @@ module clima_radtran_types
     procedure :: custom_optical_properties => OpticalProperties_custom_optical_properties
   end type
   interface
+    module subroutine read_optical_properties(datadir, species_names, particle_names, sop, op, lines, err)
+      use clima_types, only: SettingsOpacity
+      character(*), intent(in) :: datadir, species_names(:), particle_names(:)
+      type(SettingsOpacity), intent(in) :: sop
+      type(OpticalProperties), intent(out) :: op
+      type(LineCoefficients), optional, allocatable, intent(out) :: lines(:)
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
     module function create_OpticalProperties(datadir, species_names, &
                                              particle_names, sop, err) result(op)
       use clima_types, only: SettingsOpacity
@@ -577,6 +597,15 @@ contains
     call move_alloc(w0_interp, self%w0_interp)
     call move_alloc(g0_interp, self%g0_interp)
     self%tau_mode = tau_mode
+    if (allocated(self%custom)) then
+      ! The new solver interpolates read-only data, independently of the
+      ! mutable search positions in the public single-band interpolators.
+      self%custom%mode = tau_mode
+      call move_alloc(log10P, self%custom%logp)
+      call move_alloc(dtau_tmp, self%custom%extinction)
+      call move_alloc(w0_tmp, self%custom%albedo)
+      call move_alloc(g0_tmp, self%custom%asymmetry)
+    endif
 
   end subroutine
 
@@ -584,6 +613,7 @@ contains
   subroutine OpticalProperties_unset_custom_optical_properties(self)
     class(OpticalProperties), intent(inout) :: self
     self%tau_mode = TAU_MODE_DZ
+    if (allocated(self%custom)) self%custom = CustomOptics()
     if (allocated(self%dtau_interp)) then
       deallocate(self%dtau_interp)
       deallocate(self%w0_interp)
@@ -649,6 +679,10 @@ contains
     character(:), allocatable, intent(out) :: err
     integer :: nz, ng
     integer :: l
+    if (allocated(self%custom)) then
+      err = 'Packed opacity tables require the layer-adding radiation backend.'
+      return
+    endif
     if (present(scale_height)) then
       if (size(scale_height) /= size(dz)) then
         err = 'scale_height must have one value per layer'

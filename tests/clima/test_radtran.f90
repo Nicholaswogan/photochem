@@ -3,11 +3,60 @@ program test
   implicit none
 
   call test_linear_extrapolation()
+  call test_mixing([0.2d0,0.3d0,0.5d0])
+  call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
   call test_Radtran()
   call test_custom_optical_properties()
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
+
+  subroutine test_mixing(weights)
+    use clima_const, only: dp
+    use clima_radiation_mixing
+    use clima_eqns, only: weights_to_bins
+    use futils_mrgrnk, only: mrgrnk
+    use futils, only: rebin
+    real(dp), intent(in) :: weights(:)
+    type(MixingPlan) :: plan
+    type(MixingWork) :: work
+    real(dp) :: a(size(weights)), b(size(weights)), actual(size(weights)), expected(size(weights))
+    real(dp) :: sums(size(weights)**2), product(size(weights)**2)
+    real(dp) :: edge(size(weights)+1), product_edge(size(weights)**2+1)
+    integer :: rank(size(weights)**2), n, i, j
+    character(:), allocatable :: err
+
+    call init_mixing(plan,weights,err)
+    if (allocated(err)) error stop err
+    call init_mixing_work(plan,work)
+    n = size(weights)
+    call weights_to_bins(weights,edge)
+    do i = 1,n
+      product((i-1)*n+1:i*n) = weights(i)*weights
+    enddo
+    do j = 1,5
+      a = [(real(i,dp),i=1,n)]
+      b = a
+      select case(j)
+      case(1)
+        b = 0
+      case(2)
+        a = 0
+      case(3)
+        b = b(n:1:-1)
+      case(4)
+        a = 1.e20_dp
+      end select
+      do i = 1,n
+        sums((i-1)*n+1:i*n) = a(i)+b
+      enddo
+      call mrgrnk(sums,rank)
+      call weights_to_bins(product(rank),product_edge)
+      call rebin(product_edge,sums(rank),edge,expected)
+      call mix_pair(plan,work,a,b,actual)
+      if (any(abs(actual-expected) > 1.e-13_dp*max(1._dp,abs(expected)))) error stop 'Incorrect overlap weights'
+    enddo
+  end subroutine
 
   subroutine test_Radtran()
     use iso_fortran_env, only: output_unit

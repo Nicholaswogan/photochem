@@ -12,6 +12,9 @@ set(CLIMA_BASE_SOURCES
   clima_ptc.f90)
 
 set(CLIMA_RADTRAN_SOURCES
+  radiation/clima_radiation_mixing.f90
+  radiation/clima_radiation_tables.f90
+  radiation/clima_radiation_opacity.f90
   clima_radtran_types.f90
   clima_radtran_types_create.f90
   clima_radtran_twostream.f90
