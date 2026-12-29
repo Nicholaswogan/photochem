@@ -8,6 +8,7 @@ cases use the curved rainout path. Different detected roots merit investigation.
 """
 import argparse
 import csv
+from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 import sys
@@ -23,11 +24,11 @@ REASONS = ("cycle", "iteration_limit", "linear_solve", "orientation", "predicted
 DIAGNOSTICS = ("rejected", "linear_solves", "jacobian_columns", "max_constraint_iterations", *REASONS)
 
 
-def run(row):
+def run(row, backend="legacy"):
     start = perf_counter()
     try:
         n = int(row["nz"])
-        c = model(layers=n)
+        c = model(layers=n, backend=backend)
         c.rad.photon_scale_factor = float(row["star"])
         options = RCEOptions(max_dlnp=float(row["dlnp"]))
         p = np.zeros(7)
@@ -50,6 +51,7 @@ def run(row):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--backend", choices=["legacy", "new"], default="legacy")
     parser.add_argument("--suite", choices=["standard", "random", "held", "mixed"])
     args = parser.parse_args()
     with Path(__file__).with_name("rce_cases.csv").open() as f:
@@ -58,7 +60,7 @@ if __name__ == "__main__":
     out.writerow([*rows[0], "status", "steps", "calls", "residual", "Ts", "delta_K", "seconds", "error", *DIAGNOSTICS])
     failed = 0
     with get_context("spawn").Pool(args.jobs) as pool:
-        for row, result in zip(rows, pool.imap(run, rows)):
+        for row, result in zip(rows, pool.imap(partial(run, backend=args.backend), rows)):
             out.writerow([*row.values(), *result])
             sys.stdout.flush()
             failed += result[0] != "converged"

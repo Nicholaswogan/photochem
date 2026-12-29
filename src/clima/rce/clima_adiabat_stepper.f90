@@ -2,6 +2,7 @@ submodule(clima_adiabat) clima_adiabat_stepper
   use ieee_arithmetic, only: ieee_is_finite
   use clima_const, only: k_boltz, N_avo
   use clima_eqns, only: heat_capacity_eval, gravity
+  use clima_radiation, only: net_flux
   use clima_rce_profile, only: RCEColumn, reconstruct
   use clima_rce_solver, only: advance, flux_error
   implicit none
@@ -164,17 +165,33 @@ contains
     endif
     if (associated(self%albedo_fcn)) self%rad%surface_albedo=self%albedo_fcn(self%T_surf)
     call self%copy_atm_to_radiative_grid()
-    call self%rad%radiate(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
-      self%pdensities_r,self%pradii_r,compute_solar=.true.,compute_opacity=.true., &
-      scale_height=self%scale_height_r,err=err)
-    if (allocated(err)) return
-    if (self%tidally_locked_dayside) then
-      call self%heat_redistribution_parameters(tau,k,f,err)
-      if (allocated(err)) return
-      call self%rad%apply_radiation_enhancement(4*f)
-    endif
     stride=merge(2,1,self%double_radiative_grid)
-    flux=(self%rad%f_total(1:stride*self%nz+1:stride)+self%surface_heat_flow)*1.e-3_dp
+    if (allocated(self%rad%adding)) then
+      ! Keep trial spectra private until the new column is accepted.
+      call self%rad%stage_radiation(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
+        self%pdensities_r,self%pradii_r,self%scale_height_r,.true.,.true.,err)
+      if (allocated(err)) return
+      associate(a=>self%rad%adding)
+        if (self%tidally_locked_dayside) then
+          call self%redistribution_from_fluxes(a%ir,a%solar,tau,k,f,err)
+          if (allocated(err)) return
+          a%enhancement=4*f
+        endif
+        call net_flux(a%ir,a%solar,a%enhancement,a%flux)
+        flux=(a%flux(1:stride*self%nz+1:stride)+self%surface_heat_flow)*1.e-3_dp
+      end associate
+    else
+      call self%rad%radiate(self%T_surf,self%T_r,self%P_r/1.e6_dp,self%densities_r,self%dz_r, &
+        self%pdensities_r,self%pradii_r,compute_solar=.true.,compute_opacity=.true., &
+        scale_height=self%scale_height_r,err=err)
+      if (allocated(err)) return
+      if (self%tidally_locked_dayside) then
+        call self%heat_redistribution_parameters(tau,k,f,err)
+        if (allocated(err)) return
+        call self%rad%apply_radiation_enhancement(4*f)
+      endif
+      flux=(self%rad%f_total(1:stride*self%nz+1:stride)+self%surface_heat_flow)*1.e-3_dp
+    endif
     if (.not.all(ieee_is_finite(flux))) err='Nonfinite RCE flux'
   end subroutine
 
@@ -188,6 +205,7 @@ contains
     n=self%nz+1
     call AdiabatClimate_set_convecting_zones(self,s%y(2:)==0,err)
     if (allocated(err)) return
+    call self%rad%publish_radiation()
     self%sp_custom=.false.
     self%super_saturated=.false.
     associate(p=>s%current%p,t=>s%current%t)

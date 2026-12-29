@@ -26,20 +26,22 @@ end subroutine
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 subroutine adiabatclimate_create_wrapper(ptr, species_file, &
-                                  settings_file, flux_file, data_dir, double_radiative_grid, err) bind(c)
+                                  settings_file, flux_file, data_dir, double_radiative_grid, radiation_backend, err) bind(c)
   use clima, only: AdiabatClimate
   type(c_ptr), value, intent(in) :: ptr
   character(kind=c_char), intent(in) :: species_file(*)
   character(kind=c_char), intent(in) :: settings_file(*)
   character(kind=c_char), intent(in) :: flux_file(*)
   character(kind=c_char), intent(in) :: data_dir(*)
-  logical(c_bool), optional, intent(in) :: double_radiative_grid
+  logical(c_bool), intent(in) :: double_radiative_grid
+  character(kind=c_char), intent(in) :: radiation_backend(*)
   character(kind=c_char), intent(out) :: err(err_len+1)
   
   character(len=:), allocatable :: species_file_f
   character(len=:), allocatable :: settings_file_f
   character(len=:), allocatable :: flux_file_f
   character(len=:), allocatable :: data_dir_f
+  character(:), allocatable :: backend_f
   logical :: double_radiative_grid_f
   character(:), allocatable :: err_f
   type(AdiabatClimate), pointer :: c
@@ -50,6 +52,8 @@ subroutine adiabatclimate_create_wrapper(ptr, species_file, &
   allocate(character(len=len_cstring(settings_file))::settings_file_f)
   allocate(character(len=len_cstring(flux_file))::flux_file_f)
   allocate(character(len=len_cstring(data_dir))::data_dir_f)
+  allocate(character(len=len_cstring(radiation_backend))::backend_f)
+  call copy_string_ctof(radiation_backend, backend_f)
   double_radiative_grid_f = double_radiative_grid
   
   call copy_string_ctof(species_file, species_file_f)
@@ -61,7 +65,7 @@ subroutine adiabatclimate_create_wrapper(ptr, species_file, &
                      settings_file_f, &
                      flux_file_f, &
                      data_dir_f, &
-                     double_radiative_grid_f, &
+                     double_radiative_grid_f, backend_f, &
                      err_f)
   
   err(1) = c_null_char

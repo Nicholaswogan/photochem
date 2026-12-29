@@ -36,7 +36,8 @@ cdef class AdiabatClimate:
     PyObject_GenericSetAttr(self, name, value)
 
   def __init__(self, str species_file, str settings_file, 
-                     str flux_file, data_dir = None, cbool double_radiative_grid = True):           
+                     str flux_file, data_dir = None, cbool double_radiative_grid = True,
+                     *, str radiation_backend = "legacy"):
     """Initialize an ``AdiabatClimate`` model from its input files.
 
     Construction allocates the model and configurable defaults but does not
@@ -58,6 +59,9 @@ cdef class AdiabatClimate:
         If True (default), radiative transfer uses a refined grid where each
         physical layer is split into two RT layers, plus two ghost RT layers
         above the model top to improve TOA numerical stability.
+    radiation_backend : {"legacy", "new"}, optional
+        Select the original solver (default) or packed opacities and
+        layer adding. Both use the same spectral data and quadrature.
     """
 
     self._init_called = True
@@ -76,12 +80,13 @@ cdef class AdiabatClimate:
     cdef char *flux_file_c = flux_file_b
     cdef bytes data_dir_b = pystring2cstring(data_dir_)
     cdef char *data_dir_c = data_dir_b
+    cdef bytes backend_b = pystring2cstring(radiation_backend)
     cdef char err[ERR_LEN+1]
     
     # Initialize
     wa_pxd.adiabatclimate_create_wrapper(self._ptr, species_file_c,
                                          settings_file_c, flux_file_c, data_dir_c, &double_radiative_grid,
-                                         err)
+                                         backend_b, err)
     if len(err.strip()) > 0:
       raise ClimaException(err.decode("utf-8").strip())
 

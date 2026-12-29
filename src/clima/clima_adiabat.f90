@@ -2,7 +2,7 @@ module clima_adiabat
   use clima_const, only: dp, s_str_len
   use clima_types, only: Species
   use clima_rce_solver, only: RCEStepper, RCEOptions, RCEResult
-  use clima_radtran, only: Radtran
+  use clima_radtran, only: Radtran, ClimaRadtranWrk
   use linear_interpolation_module, only: linear_interp_1d
   use clima_eqns, only: ocean_solubility_fcn, temp_dependent_albedo_fcn
   use clima_adiabat_general, only: OceanFunction
@@ -236,6 +236,7 @@ module clima_adiabat
     procedure :: out2atmosphere_txt => AdiabatClimate_out2atmosphere_txt
     ! For tidally locked planets
     procedure :: heat_redistribution_parameters => AdiabatClimate_heat_redistribution_parameters
+    procedure, private :: redistribution_from_fluxes
 
     ! Private methods
     procedure, private :: compute_scale_height => AdiabatClimate_compute_scale_height
@@ -243,7 +244,7 @@ module clima_adiabat
   end type
   
   interface AdiabatClimate
-    module procedure :: create_AdiabatClimate
+    module procedure :: create_AdiabatClimate, create_AdiabatClimate_backend
   end interface
 
   interface
@@ -341,8 +342,18 @@ contains
   !! methods update the atmospheric state. Invalid or inconsistent input files
   !! are reported through `err`.
   function create_AdiabatClimate(species_f, settings_f, star_f, data_dir, double_radiative_grid, err) result(c)
+    character(*), intent(in) :: species_f, settings_f, star_f, data_dir
+    logical, optional, intent(in) :: double_radiative_grid
+    character(:), allocatable, intent(out) :: err
+    type(AdiabatClimate) :: c
+    c = create_AdiabatClimate_backend(species_f,settings_f,star_f,data_dir,double_radiative_grid,'legacy',err)
+  end function
+
+  function create_AdiabatClimate_backend(species_f, settings_f, star_f, data_dir, double_radiative_grid, &
+                                         radiation_backend, err) result(c)
     use futils, only: linspace
-    use clima_types, only: ClimaSettings 
+    use clima_types, only: ClimaSettings
+    character(*), intent(in) :: radiation_backend
     character(*), intent(in) :: species_f !! Species YAML file.
     character(*), intent(in) :: settings_f !! Climate-settings YAML file.
     character(*), intent(in) :: star_f !! Stellar-flux text file.
@@ -430,7 +441,7 @@ contains
     ! Make radiative transfer with list of species, from species file
     ! and the optical-properties from the settings file
     c%rad = Radtran(c%species_names, c%particle_names, s, star_f, s%number_of_zenith_angles, &
-                    s%surface_albedo, c%nz_r, data_dir, err)
+                    s%surface_albedo, c%nz_r, data_dir, radiation_backend, err)
     if (allocated(err)) return
 
     ! Custom mixing ratios
@@ -1463,10 +1474,18 @@ contains
   !! A top-of-atmosphere flux method must be called first because this calculation
   !! uses the current atmospheric state and radiative-transfer results.
   subroutine AdiabatClimate_heat_redistribution_parameters(self, tau_LW, k_term, f_term, err)
+    class(AdiabatClimate), intent(inout) :: self
+    real(dp), intent(out) :: tau_LW, k_term, f_term
+    character(:), allocatable, intent(out) :: err
+    call self%redistribution_from_fluxes(self%rad%wrk_ir,self%rad%wrk_sol,tau_LW,k_term,f_term,err)
+  end subroutine
+
+  subroutine redistribution_from_fluxes(self, ir, solar, tau_LW, k_term, f_term, err)
     use clima_const, only: c_light
     use clima_eqns, only: k_term_heat_redistribution, f_heat_redistribution, &
                           gravity, heat_capacity_eval, planck_fcn
     class(AdiabatClimate), intent(inout) :: self
+    type(ClimaRadtranWrk), intent(in) :: ir, solar
     real(dp), intent(out) :: tau_LW !! Dimensionless Planck-weighted longwave optical depth.
     real(dp), intent(out) :: k_term !! Dimensionless `k` term in Equation 10.
     real(dp), intent(out) :: f_term !! Dimensionless redistribution factor `f` in Equation 10.
@@ -1481,7 +1500,7 @@ contains
     real(dp) ::  cp_tmp, cp
 
     ! equilibrium temperature
-    bond_albedo = self%rad%wrk_sol%fup_n(self%nz_r+1)/self%rad%wrk_sol%fdn_n(self%nz_r+1)
+    bond_albedo = solar%fup_n(self%nz_r+1)/solar%fdn_n(self%nz_r+1)
     Teq = self%rad%equilibrium_temperature(bond_albedo)
     
     ! gravity
@@ -1516,7 +1535,7 @@ contains
       denominator = 0.0_dp
       do i = 1,self%rad%ir%nw
         dlambda = self%rad%ir%wavl(i+1) - self%rad%ir%wavl(i) ! Width of a wavelength bin (nm)
-        tau_lambda = sum(self%rad%wrk_ir%tau_band(:,i)) ! IR optical depth
+        tau_lambda = sum(ir%tau_band(:,i)) ! IR optical depth
 
         avg_freq = 0.5_dp*(self%rad%ir%freq(i) + self%rad%ir%freq(i+1))
         avg_lam = (c_light*1.0e9_dp/avg_freq) ! (m/s) * (nm/m) * (s) = nm

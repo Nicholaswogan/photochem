@@ -9,13 +9,14 @@ from photochem import clima
 HERE = Path(__file__).resolve().parent
 
 
-def model(double=True, layers=12):
+def model(double=True, layers=12, backend="legacy"):
     with TemporaryDirectory() as tmp:
         settings = Path(tmp) / "settings.yaml"
         settings.write_text((HERE / "settings_rce.yaml").read_text().replace(
             "number-of-layers: 50", f"number-of-layers: {layers}"))
         c = clima.AdiabatClimate(str(HERE / "species.yaml"), str(settings),
-                                 str(HERE / "sun.txt"), double_radiative_grid=double)
+                                 str(HERE / "sun.txt"), double_radiative_grid=double,
+                                 radiation_backend=backend)
     c.P_top = 100.0
     return c
 
@@ -111,6 +112,33 @@ def test_stepper():
     check_column(c, result, 2)
 
 
+def test_radiation_backend():
+    with np.testing.assert_raises(clima.ClimaException):
+        model(backend="neew")
+    p = [270.e6, 1.e4, 1.e6, 0., 0., 0., 0.]
+    options = clima.RCEOptions(max_steps=2, max_temperature_error=.001)
+    legacy = model()
+    new = model(backend="new")
+    for c in (legacy, new):
+        c.tidally_locked_dayside = True
+        r = c.solve_rce(p, 300., np.full(12, 160.), options=options)
+        assert r.steps == 2 and r.rejected > 0
+        check_column(c, r, 2)
+    np.testing.assert_allclose(new.T, legacy.T, atol=1.e-5)
+    np.testing.assert_allclose(new.f_i, legacy.f_i, atol=1.e-8)
+    np.testing.assert_allclose(new.rad.wrk_sol.fdn_n, legacy.rad.wrk_sol.fdn_n, rtol=1.e-7)
+
+    # A stalled attempt must leave accepted diagnostics intact.
+    options = clima.RCEOptions(dt_initial=1.e-8)
+    new.initialize_stepper(p, 300., np.full(12, 160.), options=options)
+    before = new.rad.wrk_ir.fup_n
+    new.step()
+    assert new.rce_result.status == 'stalled'
+    np.testing.assert_array_equal(before, new.rad.wrk_ir.fup_n)
+    check_column(new, new.rce_result, 2)
+    new.destroy_stepper()
+
+
 def test_initial_temperature_gaps():
     c = model()
     p = [0., 0., 1.e6, 0., 0., 0., 0.]  # Dry N2
@@ -203,6 +231,7 @@ def test_repelling_branch():
 
 if __name__ == '__main__':
     test_stepper()
+    test_radiation_backend()
     test_initial_temperature_gaps()
     test_limit_and_single_grid()
     test_stalled_and_restart()

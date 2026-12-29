@@ -7,7 +7,8 @@ program test
   call test_mixing([0.2d0,0.3d0,0.5d0])
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
   call test_Radtran()
-  call test_custom_optical_properties()
+  call test_custom_optical_properties('legacy')
+  call test_custom_optical_properties('new')
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
@@ -89,6 +90,24 @@ contains
     enddo
   end subroutine
 
+  subroutine compare_channels(reference, actual)
+    use clima_radtran, only: ClimaRadtranWrk
+    use clima_const, only: dp
+    use ieee_arithmetic, only: ieee_is_finite
+    type(ClimaRadtranWrk), intent(in) :: reference, actual
+    real(dp) :: differences(6)
+    differences = [maxval(abs(reference%fup_n-actual%fup_n)), maxval(abs(reference%fdn_n-actual%fdn_n)), &
+      maxval(abs(reference%fup_a-actual%fup_a))/maxval(abs(reference%fup_a)), &
+      maxval(abs(reference%fdn_a-actual%fdn_a))/maxval(abs(reference%fdn_a)), &
+      maxval(abs(reference%amean-actual%amean))/max(1._dp,maxval(abs(reference%amean))), &
+      maxval(abs(reference%tau_band-actual%tau_band)/max(1._dp,reference%tau_band))]
+    if (any(.not.ieee_is_finite(differences)) .or. any(differences > [1.e-4_dp,1.e-4_dp,1.e-8_dp, &
+        1.e-8_dp,1.e-8_dp,1.e-11_dp])) then
+      print *, differences
+      error stop 'Radiation backend disagreement'
+    endif
+  end subroutine
+
   subroutine test_Radtran()
     use iso_fortran_env, only: output_unit
     use clima, only: Radtran, TAU_MODE_DZ
@@ -98,7 +117,7 @@ contains
     use clima_test_paths, only: fixture_file, data_dir, output_file
     implicit none
   
-    type(Radtran) :: rad
+    type(Radtran) :: rad, other
     type(AtmosphereFile) :: atm
     character(:), allocatable :: err
     
@@ -153,6 +172,31 @@ contains
       print*,err
       stop 1
     endif
+
+    other = Radtran(fixture_file('settings_radtran.yaml'), fixture_file('sun.txt'), &
+                    num_zeniths, surface_albedo, nz, data_dir, radiation_backend='new', err=err)
+    call check_error(err)
+    if (rad%opacities2yaml() /= other%opacities2yaml()) error stop 'Opacity metadata mismatch'
+    call other%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_solar=.false.,err=err)
+    if (.not.allocated(err)) error stop 'Uninitialized shortwave reuse'
+    call other%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_opacity=.false.,err=err)
+    if (.not.allocated(err)) error stop 'Uninitialized opacity reuse'
+    call other%radiate(T(1),T,P,densities,dz,pdensities,radii,err=err)
+    call check_error(err)
+    call compare_channels(rad%wrk_ir,other%wrk_ir)
+    call compare_channels(rad%wrk_sol,other%wrk_sol)
+
+    ! Scaling always starts from the original solar field. An IR-only
+    ! evaluation should preserve the published scaling, even after reuse.
+    call other%apply_radiation_enhancement(2._dp)
+    call other%apply_radiation_enhancement(0.5_dp)
+    call other%radiate(T(1)+5,T,P,densities,dz,pdensities,radii,compute_opacity=.false.,compute_solar=.false.,err=err)
+    call check_error(err)
+    if (maxval(abs(other%wrk_sol%fdn_n-0.5_dp*rad%wrk_sol%fdn_n)) > 1.e-4_dp) error stop 'Shortwave rescaling'
+    call other%radiate(T(1),T,P,densities,dz,pdensities,radii,err=err)
+    call check_error(err)
+    call compare_channels(rad%wrk_ir,other%wrk_ir)
+    call compare_channels(rad%wrk_sol,other%wrk_sol)
 
     print*,rad%wrk_sol%fdn_n(nz+1)*1.0e-3_dp
 
@@ -232,10 +276,11 @@ contains
     endif
   end subroutine
 
-  subroutine test_custom_optical_properties()
+  subroutine test_custom_optical_properties(backend)
     use clima, only: AdiabatClimate, Radtran, dp, TAU_MODE_DZ, TAU_MODE_DLOG10P
     use clima_const, only: Rgas, k_boltz
     use clima_test_paths, only: fixture_file, data_dir
+    character(*), intent(in) :: backend
     type(AdiabatClimate) :: c
     character(:), allocatable :: err
     real(dp), allocatable :: mix(:,:), expected(:), tau(:), w(:), g(:)
@@ -253,7 +298,7 @@ contains
       real(dp) :: dtau(2,2), w0(2,2), g0(2,2)
       real(dp) :: height(nz), flux(nz+1), tau(nz), w(nz), g(nz), expected(nz)
       rad = Radtran(fixture_file('settings_radtran.yaml'), fixture_file('sun.txt'), &
-                    2, 0.15_dp, nz, data_dir, err)
+                    2, 0.15_dp, nz, data_dir, backend, err)
       call check_error(err)
       T = 250.0_dp
       P = [1.0_dp, 0.1_dp, 0.01_dp, 0.001_dp]
@@ -351,7 +396,8 @@ contains
     g0 = 0.3_dp
     do mode = 1,2
       c = AdiabatClimate(fixture_file('species.yaml'), fixture_file('settings_adiabat.yaml'), &
-                        fixture_file('sun.txt'), data_dir, double_radiative_grid=(mode == 2), err=err)
+                        fixture_file('sun.txt'), data_dir, double_radiative_grid=(mode == 2), &
+                        radiation_backend=backend, err=err)
       call check_error(err)
       allocate(mix(3,c%sp%ng), expected(c%nz), tau(c%nz_r), w(c%nz_r), g(c%nz_r))
       mix = 1.0_dp/c%sp%ng
