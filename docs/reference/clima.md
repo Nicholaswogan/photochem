@@ -10,7 +10,6 @@ photochem.clima.AdiabatClimate(
     settings_file,
     flux_file,
     data_dir=None,
-    double_radiative_grid=True,
 )
 ```
 
@@ -160,13 +159,25 @@ resolution and try starting from both warmer and cooler columns. Reaching
 
 ## Radiative-transfer state
 
-The radiative-transfer object is available as `clima.rad`. It is created and owned by `AdiabatClimate`; users should not construct it directly.
+Radiation uses the same `nz` layers as the atmosphere. The layer temperatures specify the thermal source at the centers. Each interior interface shares the mean Planck radiance of its neighbors. At the top the source uses the highest layer, and at the surface it uses the surface temperature. The solver combines the two halves of each layer internally.
+
+For a model `c`, use `c.P` for layer quantities such as temperature, composition, and band optical depth. Use `c.P_edges` for fluxes. The first pressure is `c.P_surf` and the last is `c.P_top`. Fluxes and pressures run from the surface upward.
+
+```python
+# After a radiation calculation or an accepted RCE step
+pressure_bar = c.P_edges / 1.e6
+net_downward_W_m2 = c.rad.f_total / 1.e3
+```
+
+When updating older scripts, remove the `double_radiative_grid` argument and any slicing that selected every other flux or discarded extra top layers. The thermal discretization has changed, so temperatures and fluxes can differ from earlier versions, especially on coarse grids.
+
+Access the radiation model through `c.rad`. Its nested views retain their parent, and array getters return copies. Assign a complete array to change a writable property.
 
 ::: photochem._clima.Radtran
     options:
       members: null
 
-Workspace arrays and longwave and shortwave channel metadata are available through `clima.rad.wrk`, `clima.rad.lw`, and `clima.rad.sw`.
+`c.rad.wrk_ir` and `c.rad.wrk_sol` contain thermal and solar results. The matching spectral bins are in `c.rad.ir` and `c.rad.sol`. Each channel has `nz+1` rows of fluxes and `nz` rows of band optical depths.
 
 ::: photochem._clima.ClimaRadtranWrk
     options:
