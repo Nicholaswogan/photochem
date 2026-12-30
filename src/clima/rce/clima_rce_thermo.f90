@@ -3,6 +3,7 @@ module clima_rce_thermo
   use clima_const, only: dp, Rgas
   use clima_types, only: Species
   use clima_eqns, only: heat_capacity_eval
+  use clima_rce_dry, only: RCEDryMix
   implicit none
   private
   public :: lift_parcel, rain_cap
@@ -11,7 +12,8 @@ contains
 
   ! Ascend in log pressure, with immediate rainout. path stores neutral
   ! temperatures at substep endpoints for the stable-layer reconstruction.
-  subroutine lift_parcel(gases,rh,p0,t0,x0,p1,path,x1,good)
+  subroutine lift_parcel(gases,rh,p0,t0,x0,p1,path,x1,good,mix)
+    type(RCEDryMix), optional, intent(in) :: mix
     type(Species), intent(inout) :: gases
     real(dp), intent(in) :: rh(:),p0,t0,x0(:),p1
     real(dp), intent(out) :: path(:),x1(:)
@@ -25,16 +27,20 @@ contains
     t=t0
     x=x0
     do i=1,size(path)
-      call rain_step(gases,rh,t,x,p0*exp(-i*h),h,path(i),x1,good)
+      ! Use the prescribed dry heat capacity at the midpoint of this lift.
+      if (present(mix)) call mix%apply(p0*exp(-(i-0.5_dp)*h),x)
+      call rain_step(gases,rh,t,x,p0*exp(-i*h),h,path(i),x1,good,mix)
       if (.not.good) return
       x=x1
       t=path(i)
     enddo
+    if (present(mix)) call mix%apply(p1,x1)
   end subroutine
 
   ! Finite log-pressure parcel step. One mole enters. Unknowns are
   ! z = ln(T_in/T_out) and s = total condensed moles. No dry denominator.
-  subroutine rain_step(gases,rh,tin,f,pr,h,tout,g,good)
+  subroutine rain_step(gases,rh,tin,f,pr,h,tout,g,good,mix)
+    type(RCEDryMix), optional, intent(in) :: mix
     type(Species), intent(inout) :: gases
     real(dp), intent(in) :: rh(:)
     real(dp),intent(in) :: tin,f(:),pr,h
@@ -64,6 +70,9 @@ contains
         call heat_capacity_eval(gases%g(j)%thermo,tm,found,raw)
         if(.not.found) return
         cm=cm+xm(j)*raw/(Rgas*1e-7_dp)
+        if (present(mix)) then
+          if (mix%forced(j)) cycle
+        endif
         if(.not.allocated(gases%g(j)%sat)) cycle
         associate(sp=>gases%g(j)%sat)
           raw=rh(j)*sp%sat_pressure(tout)/pr
@@ -103,6 +112,9 @@ contains
       ! Stop a cooling Newton update at its kink before changing branches.
       if (dz>0) then
         do j=1,size(f)
+          if (present(mix)) then
+            if (mix%forced(j)) cycle
+          endif
           if (f(j)<=0.or..not.allocated(gases%g(j)%sat)) cycle
           ! Stay on the incoming side even after exp and log roundoff.
           crossing=log(tin/gases%g(j)%sat%T_critical)-4*epsilon(z)
@@ -118,7 +130,8 @@ contains
   end subroutine
 
   ! Normalize after removing only enough vapor to obey the endpoint caps.
-  subroutine rain_cap(gases,rh,t,pr,f,good)
+  subroutine rain_cap(gases,rh,t,pr,f,good,mix)
+    type(RCEDryMix), optional, intent(in) :: mix
     type(Species), intent(inout) :: gases
     real(dp), intent(in) :: rh(:)
     real(dp), intent(in) :: t,pr
@@ -130,6 +143,9 @@ contains
     a=2
     do j=1,size(f)
       if(f(j)<=0) cycle
+      if (present(mix)) then
+        if (mix%forced(j)) cycle
+      endif
       if(allocated(gases%g(j)%sat)) a(j)=min(2._dp,rh(j)*gases%g(j)%sat%sat_pressure(t)/pr)
     enddo
     wet=.false.

@@ -21,6 +21,7 @@ set(CLIMA_RADTRAN_SOURCES
   radiation/clima_radtran.f90)
 
 set(CLIMA_ADIABAT_SOURCES
+  rce/clima_rce_dry.f90
   rce/clima_rce_thermo.f90
   rce/clima_rce_profile.f90
   rce/clima_rce_solver.f90
