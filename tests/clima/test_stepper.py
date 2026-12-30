@@ -49,6 +49,43 @@ def check_column(c, result):
         assert np.all(result.temperature_gap * result.convective_flux == 0)
 
 
+def test_hydrostatic_profile():
+    # Integrate T/mu independently by Gauss quadrature, including an
+    # off-grid radius anchor. Constants in cgs from the model fixtures.
+    c = model()
+    radius, gm, gas = 6.371e8, 6.67430e-8 * 5.972e27, 8.31446261815324e7
+    p = [0., 0., 1.e6, 0., 0., 0., 0.]
+    dry = dict(pressure=[1.e6, 1.e4], N2=[1., .25], H2=[0., .75])
+    nodes, weights = np.polynomial.legendre.leggauss(16)
+    for mix, anchor in [(None, 0.), (dry, 6.e4)]:
+        c.reference_pressure = anchor
+        c.initialize_stepper(p, 300., np.linspace(290., 210., 12), custom_dry_mix=mix)
+        x = np.log(c.P_surf / np.r_[c.P_surf, c.P])
+        t = np.r_[c.T_surf, c.T]
+        f = np.vstack([c.f_i_surf, c.f_i])
+        mu = 2 * (14.0067 * f[:, 2] + 1.00797 * f[:, c.species_names.index('H2')])
+        edges = np.log(c.P_surf / c.P_edges[:-1])
+        ref = np.log(c.P_surf / anchor) if anchor else 0.
+        grid = np.unique(np.r_[x, edges, ref])
+        dx = np.diff(grid)
+        q = grid[:-1, None] + dx[:, None] * (nodes + 1) / 2
+        integrals = (np.interp(q, x, t) / np.interp(q, x, mu)) @ weights * dx / 2
+        radial = np.r_[0., np.cumsum(integrals)] * gas / gm
+        radial -= radial[np.searchsorted(grid, ref)]
+        r = 1 / (1 / radius - radial)
+        centers = r[np.searchsorted(grid, x)]
+        faces = r[np.searchsorted(grid, edges)]
+        np.testing.assert_allclose(c.z, centers[1:] - r[0], rtol=1.e-11)
+        np.testing.assert_allclose(c.dz, np.diff(np.r_[faces, 2*centers[-1] - faces[-1]]), rtol=1.e-11)
+        np.testing.assert_allclose(np.r_[c.gravity_surf, c.gravity], gm / centers**2, rtol=1.e-13)
+        c.destroy_stepper()
+
+    dz = c.dz
+    c.initialize_stepper(p, t[0]+1.e-10, t[1:]+1.e-10, custom_dry_mix=dry)
+    np.testing.assert_allclose(c.dz, dz, rtol=2.e-12)
+    c.destroy_stepper()
+
+
 def test_stepper():
     c = model()
     p = np.array([1.e7, 0., 100., 0., 0., 0., 0.])
@@ -313,6 +350,7 @@ def test_repelling_branch():
 
 
 if __name__ == '__main__':
+    test_hydrostatic_profile()
     test_stepper()
     test_initial_temperature_gaps()
     test_step_limit()
