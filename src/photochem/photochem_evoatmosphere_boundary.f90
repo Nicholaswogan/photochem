@@ -10,8 +10,9 @@ contains
 
     class(EvoAtmosphere), intent(inout) :: self
     integer, intent(in) :: reaction
-    real(dp), intent(in) :: multiplier
+    real(dp), intent(in) :: multiplier(..)
     character(:), allocatable, intent(out) :: err
+    real(dp), allocatable :: factors(:)
 
     if (.not. allocated(self%wrk)) then
       err = 'Configure the model before setting a reaction rate multiplier.'
@@ -29,16 +30,31 @@ contains
       err = 'Reaction rate multipliers can only be set for forward non-photolysis reactions.'
       return
     endif
-    if (.not. ieee_is_finite(multiplier)) then
+    select rank (multiplier)
+    rank (0)
+      allocate(factors(self%var%nz), source=multiplier)
+    rank (1)
+      if (size(multiplier) /= self%var%nz) then
+        err = 'Reaction rate multiplier must have one value per layer.'
+        return
+      endif
+      factors = multiplier
+    rank default
+      err = 'Reaction rate multiplier must be a scalar or a vector.'
+      return
+    end select
+
+    if (.not. all(ieee_is_finite(factors))) then
       err = 'Reaction rate multiplier must be positive and finite.'
       return
     endif
-    if (multiplier <= 0.0_dp) then
+    if (any(factors <= 0.0_dp)) then
       err = 'Reaction rate multiplier must be positive and finite.'
       return
     endif
 
-    self%var%reaction_rate_multiplier(reaction) = multiplier
+    if (all(factors == 1.0_dp)) deallocate(factors)
+    call move_alloc(factors, self%var%reaction_rate_multiplier(reaction)%factors)
   end subroutine
 
   module subroutine gas_fluxes(self, surf_fluxes, top_fluxes, err)

@@ -273,10 +273,10 @@
     if (allocated(err_f)) call copy_string_ftoc(err_f, err)
   end subroutine
 
-  subroutine evoatmosphere_set_reaction_rate_multiplier_wrapper(ptr, reaction, multiplier, err) bind(c)
+  subroutine evoatmosphere_set_reaction_rate_multiplier_wrapper(ptr, reaction, nz, multiplier, err) bind(c)
     type(c_ptr), value, intent(in) :: ptr
-    integer(c_int), intent(in) :: reaction
-    real(c_double), intent(in) :: multiplier
+    integer(c_int), intent(in) :: reaction, nz
+    real(c_double), intent(in) :: multiplier(nz)
     character(c_char), intent(out) :: err(err_len+1)
 
     character(:), allocatable :: err_f

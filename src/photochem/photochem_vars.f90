@@ -95,6 +95,11 @@ module photochem_vars
     procedure(time_dependent_rate_fcn), nopass, pointer :: fcn => null()
   end type
 
+  !> Only perturbed reactions need a multiplier profile.
+  type :: ReactionRateMultiplier
+    real(dp), allocatable :: factors(:) !! (nz), unity when unallocated
+  end type
+
   !> Configured model variables and persistent prepared atmospheric state.
   !! The constructor allocates atmosphere-dependent arrays without initializing
   !! their physical values; those become valid when the owning atmosphere is initialized.
@@ -118,7 +123,7 @@ module photochem_vars
     type(time_dependent_rate_fcns), allocatable :: rate_fcns(:)
 
     !> Multipliers on effective forward non-photolysis rate coefficients, indexed by reaction.
-    real(dp), allocatable :: reaction_rate_multiplier(:)
+    type(ReactionRateMultiplier), allocatable :: reaction_rate_multiplier(:)
 
     ! Atmospheres structure
     real(dp) :: bottom_atmos = 0.0_dp !! Bottom altitude of the model domain (cm).
@@ -517,7 +522,7 @@ contains
     call apply_vars_settings(dat, settings, var, err)
     if (allocated(err)) return
 
-    allocate(var%reaction_rate_multiplier(dat%nrF), source=1.0_dp)
+    allocate(var%reaction_rate_multiplier(dat%nrF))
     allocate(var%photon_flux(dat%nw))
     call read_stellar_flux(flux_file, dat%nw, dat%wavl, var%photon_flux, err)
     if (allocated(err)) return

@@ -564,13 +564,16 @@ cdef class EvoAtmosphere:
       raise PhotoException(err.decode("utf-8").strip())
     return jac
 
-  def set_reaction_rate_multiplier(self, index, double multiplier):
+  def set_reaction_rate_multiplier(self, index, multiplier):
     """Set the multiplier on the effective rate of a forward non-photolysis reaction.
 
     This replaces any previous multiplier. A thermochemically derived
     reverse coefficient inherits the multiplier. An explicit reaction entry
-    has its own multiplier. For a falloff reaction the same factor scales
-    the effective coefficient at every pressure.
+    has its own multiplier. For falloff reactions the factor scales the
+    effective coefficient after pressure dependence is evaluated.
+
+    Profiles are copied and remain tied to layer indices. Recompute them
+    after grid or temperature changes if they depend on altitude or temperature.
 
     Call ``destroy_stepper()`` first if a stepper is initialized. The new
     multiplier takes effect the next time rates are evaluated. Multipliers
@@ -582,13 +585,29 @@ cdef class EvoAtmosphere:
         Zero-based index into ``self.dat.reaction_equations``. Use the index
         of the intended entry if equations are duplicated. Photolysis and
         derived reverse entries cannot be set.
-    multiplier : float
-        Positive finite factor. Pass 1.0 to restore the mechanism rate.
+    multiplier : float or array_like, shape (nz,)
+        Positive finite factor for all layers or one factor per layer,
+        ordered from bottom to top. Pass 1.0 to restore the mechanism rate.
+
+    Examples
+    --------
+    Increase the Arrhenius activation temperature by 100 K at fixed temperatures.
+
+    >>> pc.set_reaction_rate_multiplier(index, np.exp(-100.0 / pc.var.temperature))
+    >>> pc.set_reaction_rate_multiplier(index, 1.0)
     """
     cdef int reaction = PyNumber_Index(index) + 1
     cdef char err[ERR_LEN+1]
+    cdef int nz = self.var.nz
+    cdef ndarray factors = np.asarray(multiplier, dtype=np.float64)
+    if factors.ndim == 0:
+      factors = np.full(nz, factors.item(), dtype=np.float64)
+    elif factors.ndim != 1 or factors.shape[0] != nz:
+      raise PhotoException("Reaction rate multiplier must be a scalar or have shape (nz,).")
+    else:
+      factors = np.ascontiguousarray(factors)
     ea_pxd.evoatmosphere_set_reaction_rate_multiplier_wrapper(
-      self._ptr, &reaction, &multiplier, err
+      self._ptr, &reaction, &nz, <const double *>factors.data, err
     )
     if len(err.strip()) > 0:
       raise PhotoException(err.decode("utf-8").strip())

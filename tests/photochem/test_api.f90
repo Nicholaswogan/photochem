@@ -13,6 +13,7 @@ contains
   subroutine test()
     call test_custom_optical_properties()
     call test_troe_falloff()
+    call test_rate_multiplier()
     call test_initialization_state()
     call test_model_state()
     call test_model_state_hdf5()
@@ -40,6 +41,35 @@ contains
     call test_update_vertical_grid_atomicity()
     call test_methods(data_file('reaction_mechanisms/zahnle_earth.yaml'))
     call test_methods(test_file('no_particle_test.yaml'))
+  end subroutine
+
+  subroutine test_rate_multiplier()
+    type(EvoAtmosphere) :: pc
+    character(:), allocatable :: err
+    real(dp), allocatable :: usol(:,:), nominal(:), factors(:)
+    integer :: i
+
+    pc = EvoAtmosphere(data_file('reaction_mechanisms/zahnle_earth.yaml'), test_file('settings.yaml'), &
+                       test_file('sun.txt'), test_file('atmosphere.txt'), data_dir, err)
+    if (allocated(err)) error stop 'Failed to initialize rate multiplier test'
+    i = findloc(pc%dat%reaction_equations, 'CH4 + OH => CH3 + H2O', dim=1)
+    if (i == 0) error stop 'Missing test reaction'
+    usol = pc%wrk%usol
+    nominal = pc%wrk%rx_rates(:,i)
+    call pc%set_reaction_rate_multiplier(i, 2.0_dp, err)
+    if (allocated(err)) error stop 'Scalar multiplier rejected'
+    call pc%prep_atmosphere(usol, err)
+    if (allocated(err)) error stop 'Failed to prepare scaled atmosphere'
+    if (any(pc%wrk%rx_rates(:,i) /= nominal*2.0_dp)) error stop 'Scalar multiplier mismatch'
+
+    factors = exp(-100.0_dp/pc%var%temperature)
+    call pc%set_reaction_rate_multiplier(i, factors, err)
+    if (allocated(err)) error stop 'Profile multiplier rejected'
+    call pc%set_reaction_rate_multiplier(i, factors(2:), err)
+    if (.not. allocated(err)) error stop 'Short profile accepted'
+    call pc%prep_atmosphere(usol, err)
+    if (allocated(err)) error stop 'Failed to prepare profile-scaled atmosphere'
+    if (any(pc%wrk%rx_rates(:,i) /= nominal*factors)) error stop 'Profile multiplier mismatch'
   end subroutine
 
   subroutine test_troe_falloff()

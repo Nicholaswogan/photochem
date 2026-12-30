@@ -165,6 +165,40 @@ def test_reaction_rate_multipliers():
     )
     np.testing.assert_array_equal(nominal.right_hand_side(state, 0.0), baseline)
 
+    # Compare a layer-dependent activation temperature perturbation against
+    # an independent mechanism with Ea increased by 100 K.
+    with tempfile.TemporaryDirectory() as tmp:
+        edited_path = Path(tmp) / "mechanism.yaml"
+        edited_path.write_text(Path(zahnle_earth).read_text().replace(
+            thermal_entry, thermal_entry.replace("1396.0", "1496.0")
+        ))
+        shifted = EvoAtmosphere(str(edited_path), *inputs)
+
+    nz = pc.var.nz
+    profile = np.exp(-100.0 / pc.var.temperature)
+    assert np.ptp(profile) > 0
+    pc.set_reaction_rate_multiplier(thermal, profile)
+    pc.set_reaction_rate_multiplier(falloff, 1.0)
+    profile[:] = 1.0  # The model must own the profile.
+    np.testing.assert_allclose(pc.right_hand_side(state, 0.0), shifted.right_hand_side(state, 0.0), rtol=1e-11)
+    np.testing.assert_allclose(pc.wrk.rx_rates, shifted.wrk.rx_rates, rtol=1e-13)
+    np.testing.assert_allclose(pc.jacobian(state, 0.0), shifted.jacobian(state, 0.0), rtol=1e-11)
+
+    # A strided profile scales the effective falloff coefficient and its reverse.
+    factors = np.linspace(0.5, 1.5, 2*nz)[::2]
+    pc.set_reaction_rate_multiplier(falloff, factors)
+    for invalid in ([], [1.0], np.ones(nz + 1), np.ones((nz, 1))):
+        with np.testing.assert_raises_regex(PhotoException, "shape"):
+            pc.set_reaction_rate_multiplier(falloff, invalid)
+    for value in (0.0, -1.0, np.nan, np.inf):
+        invalid = factors.copy()
+        invalid[-1] = value
+        with np.testing.assert_raises_regex(PhotoException, "positive and finite"):
+            pc.set_reaction_rate_multiplier(falloff, invalid)
+    pc.right_hand_side(state, 0.0)
+    pair = [falloff, falloff_reverse]
+    np.testing.assert_allclose(pc.wrk.rx_rates[:, pair], baseline_rates[:, pair]*factors[:, None], rtol=1e-14)
+
     for invalid_index in (-1, len(equations)):
         with np.testing.assert_raises_regex(PhotoException, "out of range"):
             pc.set_reaction_rate_multiplier(invalid_index, 2.0)

@@ -871,14 +871,14 @@ module photochem_evoatmosphere
       character(:), allocatable, intent(out) :: err
     end subroutine
 
-    !> Set one forward non-photolysis rate multiplier. Pass one to restore the mechanism rate.
+    !> Scale a forward non-photolysis rate uniformly or by layer. Pass 1.0_dp to reset.
     !!
     !! A thermochemically derived reverse rate inherits the multiplier.
     !! Requires an inactive stepper. Multipliers are model configuration.
     module subroutine set_reaction_rate_multiplier(self, reaction, multiplier, err)
       class(EvoAtmosphere), intent(inout) :: self
       integer, intent(in) :: reaction !! One-based index into `dat%reaction_equations`.
-      real(dp), intent(in) :: multiplier !! Positive finite multiplier.
+      real(dp), intent(in) :: multiplier(..) !! Positive finite scalar or (nz) factors fixed to layer indices.
       character(:), allocatable, intent(out) :: err
     end subroutine
 
