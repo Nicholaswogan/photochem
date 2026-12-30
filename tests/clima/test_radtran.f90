@@ -5,6 +5,7 @@ program test
 
   call compare_with_legacy()
   call test_linear_extrapolation()
+  call test_cold_planck()
   call test_layer_adding()
   call test_thermal_response()
   call test_thermal_refinement()
@@ -15,6 +16,18 @@ program test
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
+
+  subroutine test_cold_planck()
+    use ieee_arithmetic, only: ieee_get_flag, ieee_set_flag, ieee_overflow
+    use clima_const, only: dp
+    use clima_eqns, only: planck_fcn
+    real(dp) :: radiance
+    logical :: overflow
+    call ieee_set_flag(ieee_overflow,.false.)
+    radiance = planck_fcn(1.e15_dp,10._dp)
+    call ieee_get_flag(ieee_overflow,overflow)
+    if (overflow .or. radiance /= 0) error stop 'Cold shortwave Planck tail'
+  end subroutine
 
   subroutine test_layer_adding()
     use ieee_arithmetic, only: ieee_is_finite

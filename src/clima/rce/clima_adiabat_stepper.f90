@@ -1,7 +1,7 @@
 submodule(clima_adiabat) clima_adiabat_stepper
   use ieee_arithmetic, only: ieee_is_finite
   use clima_const, only: k_boltz, N_avo
-  use clima_eqns, only: heat_capacity_eval, gravity
+  use clima_eqns, only: gravity
   use clima_rce_profile, only: RCEColumn, reconstruct, gap_tangents
   use clima_radtran, only: thermal_response
   use clima_rce_solver, only: advance, flux_error, thermal_balance
@@ -112,7 +112,7 @@ contains
     allocate(s%flux(n),s%capacity(n),s%jac(n,n),s%tangent(n,n),s%mass(n,n),s%thermal(n,n))
     call reconstruct(self%sp,self%RH,s%budget,self%P_top,s%options%max_dlnp,s%y,s%current,.true.,good,s%mix)
     if (.not.good) then
-      err='Cannot construct initial RCE column. Check surface pressure, thermodynamics and 80-1800 K range.'
+      err='Cannot construct initial RCE column. Check surface pressure, heat capacity ranges and parcel thermodynamics.'
       return
     endif
     self%rce_result=RCEResult(radiation_calls=1)
@@ -184,9 +184,8 @@ contains
     type(RCEColumn), intent(in) :: col
     real(dp), intent(out) :: flux(:),cap(:)
     character(:), allocatable, intent(out) :: err
-    integer :: i,j
-    real(dp) :: cp
-    logical :: found
+    integer :: i
+    real(dp) :: density
 
     self%T_surf=col%t(1)
     self%T=col%t(2:)
@@ -198,19 +197,10 @@ contains
     if (allocated(err)) return
     call self%interpolate_particles(self%P,err)
     if (allocated(err)) return
-    cap=0
     do i=1,self%nz
-      self%densities(i,:)=self%f_i(i,:)*self%P(i)/(k_boltz*self%T(i))
-      do j=1,self%sp%ng
-        if (self%f_i(i,j)==0) cycle
-        call heat_capacity_eval(self%sp%g(j)%thermo,self%T(i),found,cp)
-        if (.not.found) then
-          err='Heat capacity unavailable for '//trim(self%species_names(j))
-          return
-        endif
-        cap(i+1)=cap(i+1)+cp*self%densities(i,j)
-      enddo
-      cap(i+1)=cap(i+1)*self%dz(i)*1.e4_dp/N_avo
+      density=self%P(i)/(k_boltz*self%T(i))
+      self%densities(i,:)=self%f_i(i,:)*density
+      cap(i+1)=col%cp(i+1)*density*self%dz(i)*1.e4_dp/N_avo
     enddo
     cap(1)=cap(2)
     if (minval(cap)<=0.or..not.all(ieee_is_finite(cap))) then

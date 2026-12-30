@@ -195,6 +195,35 @@ def test_two_vapors():
     assert np.any(np.all(np.diff(ratios, axis=0) < -1.e-9, axis=1))
 
 
+def test_cold_methane():
+    # Titan-like gravity and insolation, with methane condensation and no haze.
+    from photochem.utils import settings_file_for_climate, species_file_for_climate
+
+    layers = 40
+    with TemporaryDirectory() as tmp:
+        species = Path(tmp) / "species.yaml"
+        settings = Path(tmp) / "settings.yaml"
+        species_file_for_climate(species, species=["N2", "CH4"], condensates=["CH4"])
+        settings_file_for_climate(
+            settings, planet_mass=1.345e26, planet_radius=2.575e8, surface_albedo=.25,
+            number_of_layers=layers, photon_scale_factor=.011,
+            opacities={"k-distributions": True, "CIA": True, "rayleigh": True, "photolysis-xs": True},
+        )
+        c = clima.AdiabatClimate(str(species), str(settings), str(HERE / "sun.txt"))
+    c.P_top = 100.
+    fractions = {"N2": .95, "CH4": .05}
+    p = 1.467e6 * np.array([fractions[name] for name in c.species_names])
+    pressure = p.sum() * (c.P_top / p.sum())**((np.arange(layers) + .5) / layers)
+    guess = np.maximum(93.65 * (pressure / p.sum())**.115,
+                       70.43 + 12. * np.maximum(0., np.log(8.e4 / pressure)))
+    result = c.solve_rce(p, 93.65, guess)
+    assert result.converged and 50. < c.T.min() < 70.
+    assert 90. < c.T_surf < 110.
+    assert c.f_i[:, c.species_names.index("CH4")].min() < fractions["CH4"]
+    assert result.thermal_error <= clima.RCEOptions().thermal_atol
+    check_column(c, result)
+
+
 def test_jacobian_and_thermal_check():
     c = model()
     p = [0., 400., 1.e6, 0., 0., 0., 0.]
@@ -289,6 +318,7 @@ if __name__ == '__main__':
     test_step_limit()
     test_stalled_and_restart()
     test_two_vapors()
+    test_cold_methane()
     test_jacobian_and_thermal_check()
     test_dry_mixture()
     test_repelling_branch()

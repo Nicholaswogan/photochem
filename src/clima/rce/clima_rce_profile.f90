@@ -2,7 +2,7 @@ module clima_rce_profile
   use ieee_arithmetic, only: ieee_is_finite
   use clima_const, only: dp
   use clima_types, only: Species
-  use clima_rce_thermo, only: lift_parcel, rain_cap
+  use clima_rce_thermo, only: lift_parcel, rain_cap, mixture_heat_capacity
   use clima_rce_dry, only: RCEDryMix
   implicit none
   private
@@ -12,6 +12,7 @@ module clima_rce_profile
   ! a contiguous vector of mole fractions in the model species order.
   type :: RCEColumn
     real(dp), allocatable :: p(:), t(:), x(:,:), condensed(:)
+    real(dp), allocatable :: cp(:) ! Mixture heat capacity in J/(mol K)
   end type
 
 contains
@@ -34,9 +35,9 @@ contains
     n=size(y)
     good=.false.
     if (.not.all(ieee_is_finite(y))) return
-    if (y(1)<80.or.y(1)>1800) return
+    if (y(1)<=0) return
     if (.not.initial.and.any(y(2:)<0)) return
-    if (.not.allocated(col%p)) allocate(col%p(n),col%t(n),col%x(sp%ng,n),col%condensed(sp%ng))
+    if (.not.allocated(col%p)) allocate(col%p(n),col%t(n),col%x(sp%ng,n),col%condensed(sp%ng),col%cp(n))
     ! Perturbing a gap leaves the entire column below it unchanged.
     ! In this case the caller supplies a copy of the accepted profile.
     start=1
@@ -56,6 +57,8 @@ contains
       if (col%p(1)<=ptop.or..not.ieee_is_finite(col%p(1))) return
       col%x(:,1)=col%x(:,1)/col%p(1)
       if (present(mix)) call mix%apply(col%p(1),col%x(:,1))
+      call mixture_heat_capacity(sp,col%t(1),col%x(:,1),col%cp(1),good)
+      if (.not.good) return
     endif
     dp_grid=log(col%p(1)/ptop)/(n-1)
     allocate(path(ceiling(dp_grid/max_dlnp)))
@@ -66,10 +69,8 @@ contains
       call layer(sp,rh,col%p(i-1),col%t(i-1),col%x(:,i-1),col%p(i),h,path(:ns),initial,y(i), &
                  col%t(i),col%x(:,i),good,mix)
       if (.not.good) return
-      if (col%t(i)<80.or.col%t(i)>1800) then
-        good=.false.
-        return
-      endif
+      call mixture_heat_capacity(sp,col%t(i),col%x(:,i),col%cp(i),good)
+      if (.not.good) return
     enddo
     good=all(ieee_is_finite(col%x)).and.minval(col%x)>=0
   end subroutine
@@ -90,6 +91,10 @@ contains
     if (.not.good) return
     if (initial) gap=max(0._dp,gap-path(ns))
     t1=path(ns)+gap
+    good=ieee_is_finite(t1)
+    if (.not.good) return
+    good=t1>0
+    if (.not.good) return
     if (gap==0) return
     ! Distribute the excess temperature along the neutral lift. The
     ! rainout path approaches the convective path as the gap closes.

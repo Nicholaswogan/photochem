@@ -6,9 +6,34 @@ module clima_rce_thermo
   use clima_rce_dry, only: RCEDryMix
   implicit none
   private
-  public :: lift_parcel, rain_cap
+  public :: lift_parcel, rain_cap, mixture_heat_capacity
 
 contains
+
+  ! Only gases present at this level need thermodynamic data here.
+  ! Check trial profiles before radiation so that invalid proposals can
+  ! be retried with a smaller step or a different derivative perturbation.
+  subroutine mixture_heat_capacity(gases,t,x,cp,good)
+    type(Species), intent(in) :: gases
+    real(dp), intent(in) :: t,x(:)
+    real(dp), intent(out) :: cp
+    logical, intent(out) :: good
+    integer :: j
+    real(dp) :: raw
+    logical :: found
+
+    good=.false.
+    cp=0
+    do j=1,size(x)
+      if (x(j)==0) cycle
+      call heat_capacity_eval(gases%g(j)%thermo,t,found,raw)
+      if (.not.found) return
+      if (.not.ieee_is_finite(raw)) return
+      cp=cp+x(j)*raw
+    enddo
+    if (.not.ieee_is_finite(cp)) return
+    good=cp>0
+  end subroutine
 
   ! Ascend in log pressure, with immediate rainout. path stores neutral
   ! temperatures at substep endpoints for the stable-layer reconstruction.
@@ -64,11 +89,13 @@ contains
       der=0
       beta=0
       loss=0
-      if(tout<40.or.tout>2100.or.abs(s)>.5_dp) return
+      if (.not.ieee_is_finite(tout).or..not.ieee_is_finite(tm)) return
+      if (tout<=0.or.tm<=0.or.abs(s)>.5_dp) return
       do j=1,size(f)
         if(f(j)<=0) cycle
         call heat_capacity_eval(gases%g(j)%thermo,tm,found,raw)
         if(.not.found) return
+        if(.not.ieee_is_finite(raw)) return
         cm=cm+xm(j)*raw/(Rgas*1e-7_dp)
         if (present(mix)) then
           if (mix%forced(j)) cycle
@@ -87,6 +114,8 @@ contains
           loss(j)=f(j)-(1-s)*raw
         end associate
       enddo
+      if (.not.ieee_is_finite(cm)) return
+      if (cm<=0) return
       fac=1/(1-s/2)
       b=beta*fac
       e1=s-sum(loss)

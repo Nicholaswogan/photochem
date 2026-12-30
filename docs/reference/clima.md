@@ -65,6 +65,13 @@ and sets the gap to zero. The input array is unchanged. This adjustment can
 change the initial energy and the equilibrium reached in a multistable climate.
 The stepper diagnoses convection directly and takes no initial convection mask.
 
+The stepper requires finite, positive temperatures. Each gas present must
+have a heat capacity fit covering the temperatures where it is evaluated,
+and the mixture heat capacity must be finite and positive. An invalid
+initial column raises an error. If a trial step leaves this range, the
+stepper retries with a smaller timestep. Check opacity coverage separately.
+Outside their temperature grids, the k tables use the nearest endpoint.
+
 During integration keep physical settings fixed and avoid other operations
 that overwrite the model or radiation state. To change boundary conditions,
 save the temperatures, destroy the stepper and initialize again.

@@ -79,6 +79,7 @@ program test_rce
   if (maxval(abs(sum(col%x,dim=1)-1))>1.e-12_dp) error stop 'column normalization'
   if (maxval(abs(budget-col%condensed-col%p(1)*col%x(:,1)))>1.e-6_dp) error stop 'surface budget'
   call test_tangents()
+  call test_temperature_domain()
   call test_thermal_balance()
   call test_refresh()
   call test_faces()
@@ -120,7 +121,52 @@ program test_rce
     if (maxval(abs(c%T-final))>1.e-9_dp) error stop 'mismatched trajectories'
   end block
 
+  ! Put the surface just below the end of the nitrogen fit. The forward
+  ! derivative probe and first heating step both cross it. The solver
+  ! must switch sides for the derivative and shorten the step.
+  block
+    real(dp) :: initial(c%nz)
+    c%sp%g(3)%thermo%temps(2)=300.001_dp
+    c%rad%photon_scale_factor=3
+    budget=0
+    budget(2:3)=[400._dp,1.e6_dp]
+    initial=220
+    call c%solve_rce(budget,300._dp,initial,RCEOptions(max_steps=1),err)
+    if (allocated(err)) error stop err
+    if (c%rce_result%steps/=1.or.c%rce_result%rejections%reconstruction==0) error stop 'heat capacity retry'
+    if (c%T_surf<=300.or.c%T_surf>=300.001_dp) error stop 'temperature outside fit after retry'
+  end block
+
 contains
+  subroutine test_temperature_domain()
+    use clima_types, only: Species
+    type(Species) :: sp
+    type(RCEColumn) :: profile
+    real(dp) :: partial(7),state(3)
+    logical :: valid
+
+    sp=c%sp
+    partial=0
+    partial(3)=1.e6_dp
+    ! Both the parcel and the environment can be cold or hot if the
+    ! heat capacity fit covers the temperatures encountered.
+    state=30
+    call reconstruct(sp,c%RH,partial,9.e5_dp,.01_dp,state,profile,.true.,valid)
+    if (.not.valid) error stop 'cold nitrogen column'
+    state=2400
+    call reconstruct(sp,c%RH,partial,9.e5_dp,.01_dp,state,profile,.true.,valid)
+    if (.not.valid) error stop 'hot nitrogen column'
+
+    ! No subsequent parcel lift would catch invalid data at the top.
+    state=[300._dp,300._dp,6001._dp]
+    call reconstruct(sp,c%RH,partial,9.e5_dp,.01_dp,state,profile,.true.,valid)
+    if (valid) error stop 'missing heat capacity at top'
+    sp%g(3)%thermo%data=0
+    state=300
+    call reconstruct(sp,c%RH,partial,9.e5_dp,.01_dp,state,profile,.true.,valid)
+    if (valid) error stop 'zero mixture heat capacity'
+  end subroutine
+
   subroutine test_tangents()
     type(RCEColumn) :: trial
     real(dp) :: jac(9,9),state(9)
