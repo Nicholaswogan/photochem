@@ -9,14 +9,16 @@ module clima_rce_solver
 
   type :: RCEOptions
     integer :: max_steps=180
-    real(dp) :: flux_atol=0.002_dp ! W/m^2
+    real(dp) :: flux_atol=1.e-10_dp ! W/m^2
     real(dp) :: dt_initial=1.e5_dp ! pseudo-seconds
     real(dp) :: jacobian_eps=0.02_dp ! K
     real(dp) :: max_dlnp=0.01_dp ! parcel substep
     real(dp) :: dt_growth=3._dp, dt_reduction=0.25_dp
-    real(dp) :: max_temperature_change=40._dp, max_temperature_error=5._dp ! K
-    real(dp) :: thermal_atol=0.1_dp ! K, zero selects flux-only convergence
+    real(dp) :: max_temperature_change=0._dp ! K, zero selects a local temperature-dependent limit
+    real(dp) :: max_temperature_error=5._dp ! K
+    real(dp) :: thermal_atol=0.005_dp ! K, zero selects flux-only convergence
     logical :: full_jacobian=.false.
+    real(dp) :: flux_rtol=1.e-6_dp ! Fraction of absorbed stellar plus internal power
   end type
 
   ! One count per rejected attempt, assigned to the first failed check.
@@ -30,13 +32,14 @@ module clima_rce_solver
     integer :: steps=0, rejected=0, radiation_calls=0, linear_solves=0
     real(dp) :: pseudo_time=0, dt=0
     real(dp) :: flux_error=0 !! Maximum violation of the steady flux conditions (W/m²).
+    real(dp) :: flux_tolerance=0 !! Effective flux tolerance for this column (W/m²).
     real(dp) :: top_imbalance=0 !! Net downward flux at the model top including internal heating (W/m²).
     real(dp), allocatable :: temperature_gap(:) !! Temperature excess over a parcel lifted from below (K).
     real(dp), allocatable :: convective_flux(:) !! Upward convective energy transport (W/m²).
     character(32) :: status='uninitialized'
     integer :: jacobian_columns=0, max_constraint_iterations=0
-    real(dp) :: thermal_error=0 !! Largest block heating divided by its fixed-opacity cooling slope (K).
-    integer :: thermal_block=0 !! Index at the bottom of this block, 0 for the surface.
+    real(dp) :: thermal_error=0 !! Largest unresolved heating scaled by the fixed-opacity response (K).
+    integer :: thermal_block=0 !! Bottom of the block or portion tested, 0 for the surface.
     integer :: radiation_columns=0, thermal_responses=0, jacobian_retries=0, full_jacobian_steps=0
     type(RCERejections) :: rejections
   end type
@@ -48,7 +51,7 @@ module clima_rce_solver
     logical :: force_full_next=.false., chained=.false.
     real(dp) :: dt
     real(dp), allocatable :: thermal(:,:)
-    real(dp), allocatable :: budget(:), y(:), flux(:), capacity(:)
+    real(dp), allocatable :: budget(:), y(:), flux(:), gross(:), capacity(:)
     real(dp), allocatable :: jac(:,:), tangent(:,:), mass(:,:)
   end type
 
@@ -87,35 +90,49 @@ contains
     flux_error=max(abs(f(n)),-minval(f),maxval(abs(f(:n-1)),mask=y(2:)>0))
   end function
 
-  ! Closed gaps link adjacent cells into one block. Internal convection
-  ! cancels from its heating. Scale that heating by the response to warming
-  ! the block uniformly. This indicates residual size, not a bound on dT.
-  subroutine thermal_balance(y,flux,thermal,error,block)
-    real(dp), intent(in) :: y(:),flux(:),thermal(:,:)
+  ! Scan down from the top of each convective block. Scale the unresolved
+  ! heating of lo:hi by its response to uniform warming at fixed opacity.
+  ! This estimates a residual in K, without bounding the temperature error.
+  subroutine thermal_balance(y,flux,gross,thermal,error,block)
+    real(dp), intent(in) :: y(:),flux(:),gross(:),thermal(:,:)
     real(dp), intent(out) :: error
     integer, intent(out) :: block
-    real(dp) :: heating,slope,scaled
+    real(dp) :: heating,slope,scale,scaled
     integer :: lo,hi
 
     error=0
     block=0
     hi=size(y)
     do lo=size(y),1,-1
-      if (y(lo)==0) cycle
       heating=flux(hi)
       slope=sum(thermal(hi,lo:hi))
+      scale=gross(hi)
       if (lo>1) then
         heating=heating-flux(lo-1)
         slope=slope-sum(thermal(lo-1,lo:hi))
+        scale=max(scale,gross(lo-1))
       endif
-      ! An exactly transparent block has no radiative temperature
-      ! constraint if balanced. Ignore roundoff in the flux difference.
-      scaled=max(0._dp,abs(heating)-1.e-10_dp)/max(abs(slope),1.e-20_dp)
+      if (y(lo)>0) then
+        ! The whole block (including an isolated radiative level) must
+        ! balance. Internal convective transport cancels.
+        heating=abs(heating)
+        hi=lo-1
+      endif
+      ! At a neutral interface upward convection can supply cooling
+      ! losses above it. Only positive heating would require downward
+      ! transport. Allow for cancellation of the gross radiation streams.
+      heating=heating-epsilon(1._dp)*scale
+      if (heating<=0) cycle
+      ! An unbalanced transparent region has no finite thermal correction.
+      if (heating>=huge(1._dp)*min(1._dp,abs(slope))) then
+        scaled=huge(1._dp)
+      else
+        scaled=heating/abs(slope)
+      endif
       if (scaled>error) then
         error=scaled
         block=lo-1
       endif
-      hi=lo-1
     enddo
   end subroutine
 
@@ -144,7 +161,7 @@ contains
     logical, intent(out) :: change(:),oriented,ok
     integer :: idx(size(y)),row(size(y)),pivot(size(y)),j,k,m,n,info,sign_det
     real(dp) :: a(count(free),count(free)),rhs(count(free),1),dy(size(y))
-    real(dp), parameter :: flux_tol=1.e-9_dp ! W/m^2
+    real(dp) :: scale
 
     n=size(y)
     ok=.false.
@@ -167,9 +184,17 @@ contains
     w=f+matmul(jac,dy)-matmul(mass,dy)/dt
     if (.not.all(ieee_is_finite(w))) return
     ! Even a tiny negative gap can carry a large storage term M*gap/dt.
-    ! Close it and solve again so z and w satisfy the same energy equations.
-    change=merge(z < 0,w(row) < -flux_tol,free)
+    ! For a closed gap with negative flux, allow only for cancellation
+    ! in its own row of the linearized balance. A fixed W/m² threshold
+    ! can keep a weakly emitting layer locked to the one below.
     change(1)=.false.
+    do j=2,n
+      k=row(j)
+      change(j)=free(j).and.z(j)<0
+      if (free(j).or.w(k)>=0) cycle
+      scale=abs(f(k))+dot_product(abs(jac(k,:)),abs(dy))+dot_product(abs(mass(k,:)),abs(dy))/dt
+      change(j)=w(k)<-8*epsilon(1._dp)*scale
+    enddo
     ! With the total balance first every storage-only face has negative
     ! determinant. A reversal implies a singularity along this frozen face.
     sign_det=1
@@ -189,9 +214,12 @@ contains
     character(:), allocatable, intent(out) :: err
     integer :: n
     real(dp) :: z(size(s%y)),w(size(s%y)),cap(size(s%y)),f(size(s%y)),target,forecast
+    real(dp) :: limit(size(s%y))
     logical :: loaded(size(s%y)),full,missed
 
     n=size(s%y)
+    limit=s%options%max_temperature_change
+    if (s%options%max_temperature_change==0) limit=max(40._dp,(40._dp/300)*s%current%t)
     full=s%options%full_jacobian.or.s%force_full_next
     do
       call propose()
@@ -274,7 +302,7 @@ contains
 
         if (good) then
           pred=matmul(s%tangent,z-s%y)
-          good=maxval(abs(pred))<=s%options%max_temperature_change
+          good=all(abs(pred)<=limit)
           if (.not.good) result%rejections%predicted_change=result%rejections%predicted_change+1
         endif
         if (good) then
@@ -282,7 +310,7 @@ contains
           if (.not.good) result%rejections%reconstruction=result%rejections%reconstruction+1
         endif
         if (good) then
-          good=maxval(abs(s%trial%t-s%current%t))<=s%options%max_temperature_change
+          good=all(abs(s%trial%t-s%current%t)<=limit)
           if (.not.good) result%rejections%temperature_change=result%rejections%temperature_change+1
         endif
         if (good) then

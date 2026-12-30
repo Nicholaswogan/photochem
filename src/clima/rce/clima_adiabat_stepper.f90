@@ -86,21 +86,28 @@ contains
     endif
     if (present(options)) s%options=options
     associate(o=>s%options)
-      if (.not.all(ieee_is_finite([o%flux_atol,o%thermal_atol,o%dt_initial,o%jacobian_eps,o%max_dlnp, &
+      if (.not.all(ieee_is_finite([o%flux_atol,o%flux_rtol,o%thermal_atol,o%dt_initial,o%jacobian_eps,o%max_dlnp, &
                                     o%dt_growth,o%dt_reduction,o%max_temperature_change,o%max_temperature_error]))) then
         err='RCE options must be finite'
+        return
+      endif
+      if (min(o%flux_atol,o%flux_rtol)<0.or.max(o%flux_atol,o%flux_rtol)==0) then
+        err='RCE requires nonnegative flux_atol and flux_rtol with at least one positive tolerance'
         return
       endif
       if (o%thermal_atol<0) then
         err='RCE requires nonnegative thermal_atol'
         return
       endif
-      if (o%dt_growth<1.or.o%dt_reduction<=0.or.o%dt_reduction>=1.or. &
-          o%max_temperature_change<=0.or.o%max_temperature_error<=0) then
-        err='RCE requires dt_growth >= 1, 0 < dt_reduction < 1 and positive finite temperature limits'
+      if (o%max_temperature_change<0.or.o%max_temperature_error<=0) then
+        err='RCE requires max_temperature_change >= 0 and max_temperature_error > 0'
         return
       endif
-      if (o%max_steps<1.or.o%flux_atol<=0.or.o%dt_initial<=0.or.o%jacobian_eps<=0.or. &
+      if (o%dt_growth<1.or.o%dt_reduction<=0.or.o%dt_reduction>=1) then
+        err='RCE requires dt_growth >= 1 and 0 < dt_reduction < 1'
+        return
+      endif
+      if (o%max_steps<1.or.o%dt_initial<=0.or.o%jacobian_eps<=0.or. &
           o%max_dlnp<1.e-5_dp.or.o%max_dlnp>0.1_dp) then
         err='Invalid RCE options. Use positive values and max_dlnp in [1e-5, 0.1]'
         return
@@ -109,7 +116,7 @@ contains
     s%dt=s%options%dt_initial
     s%budget=P_i_surf
     s%y=[T_surf_guess,T_guess]
-    allocate(s%flux(n),s%capacity(n),s%jac(n,n),s%tangent(n,n),s%mass(n,n),s%thermal(n,n))
+    allocate(s%flux(n),s%gross(n),s%capacity(n),s%jac(n,n),s%tangent(n,n),s%mass(n,n),s%thermal(n,n))
     call reconstruct(self%sp,self%RH,s%budget,self%P_top,s%options%max_dlnp,s%y,s%current,.true.,good,s%mix)
     if (.not.good) then
       err='Cannot construct initial RCE column. Check surface pressure, heat capacity ranges and parcel thermodynamics.'
@@ -218,7 +225,7 @@ contains
     class(AdiabatClimate), intent(inout) :: self
     type(RCEStepper), intent(inout) :: s
     character(:), allocatable, intent(out) :: err
-    real(dp) :: molality(self%sp%ng),grav
+    real(dp) :: molality(self%sp%ng),grav,power
     integer :: j,n
 
     n=self%nz+1
@@ -246,12 +253,20 @@ contains
         self%N_ocean(j,j)=0
       endif
     enddo
+    ! Use the accepted stellar fluxes, including reflection and the
+    ! actual illumination geometry. The gross streams set the scale of
+    ! subtraction noise in net fluxes, including deep in the column.
+    associate(sw=>self%rad%wrk_sol,lw=>self%rad%wrk_ir)
+      power=abs(sw%fdn_n(n)-sw%fup_n(n)+self%surface_heat_flow)*1.e-3_dp
+      s%gross=(sw%fdn_n+sw%fup_n+lw%fdn_n+lw%fup_n)*1.e-3_dp
+    end associate
     associate(r=>self%rce_result)
       r%temperature_gap=s%y(2:)
       r%top_imbalance=s%flux(n)
       r%flux_error=flux_error(s%y,s%flux)
-      call thermal_balance(s%y,s%flux,s%thermal,r%thermal_error,r%thermal_block)
-      r%converged=r%flux_error<=s%options%flux_atol.and. &
+      r%flux_tolerance=max(s%options%flux_atol,s%options%flux_rtol*power)
+      call thermal_balance(s%y,s%flux,s%gross,s%thermal,r%thermal_error,r%thermal_block)
+      r%converged=r%flux_error<=r%flux_tolerance.and. &
                   (s%options%thermal_atol==0.or.r%thermal_error<=s%options%thermal_atol)
       r%status='running'
       if (r%steps>=s%options%max_steps) r%status='max_steps'

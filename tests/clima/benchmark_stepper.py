@@ -24,7 +24,7 @@ REASONS = ("cycle", "iteration_limit", "linear_solve", "orientation", "predicted
            "reconstruction", "temperature_change", "temperature_error")
 METRICS = ("rejected", "linear_solves", "jacobian_columns", "max_constraint_iterations",
             "radiation_columns", "thermal_responses", "jacobian_retries", "full_jacobian_steps",
-            "thermal_error", "thermal_block")
+            "thermal_error", "thermal_block", "flux_tolerance")
 DIAGNOSTICS = (*METRICS, *REASONS)
 
 
@@ -48,7 +48,7 @@ def run(row, reference=False):
         r = c.solve_rce(p, ts, initial, options=options)
         check_column(c, r)
         if r.converged:
-            assert r.flux_error <= options.flux_atol and r.thermal_error <= options.thermal_atol
+            assert r.flux_error <= r.flux_tolerance and r.thermal_error <= options.thermal_atol
         delta = c.T_surf - float(row["reference_K"])
         return [r.status, r.steps, r.radiation_calls, r.flux_error, c.T_surf, delta,
                 round(perf_counter() - start, 3), "", *(getattr(r, key) for key in METRICS),

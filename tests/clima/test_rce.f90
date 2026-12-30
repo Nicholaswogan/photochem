@@ -116,7 +116,7 @@ program test_rce
     if (c%stepper_active().or.c%rce_result%steps/=steps) error stop 'stepper lifetime'
     associate(res=>c%rce_result)
       if (any((res%temperature_gap==0).neqv.c%convecting_with_below)) error stop 'temperature gap'
-      if (abs(res%top_imbalance)>res%flux_error.or.res%flux_error>options%flux_atol) error stop 'flux diagnostics'
+      if (abs(res%top_imbalance)>res%flux_error.or.res%flux_error>res%flux_tolerance) error stop 'flux diagnostics'
     end associate
     if (maxval(abs(c%T-final))>1.e-9_dp) error stop 'mismatched trajectories'
   end block
@@ -185,22 +185,34 @@ contains
   end subroutine
 
   subroutine test_thermal_balance()
-    real(dp) :: state(4),flux(4),thermal(4,4),err_k
+    real(dp) :: state(4),flux(4),gross(4),thermal(4,4),err_k
     integer :: base
     state=[300._dp,0._dp,1._dp,0._dp]
     ! Internal convective fluxes cancel, even for the surface block.
     flux=[10._dp,.001_dp,20._dp,0._dp]
+    gross=300
     thermal=0
     thermal(2,:)=[-1._dp,-1._dp,.0005_dp,.0005_dp]
     thermal(4,3:)=-.0005_dp
-    call thermal_balance(state,flux,thermal,err_k,base)
+    call thermal_balance(state,flux,gross,thermal,err_k,base)
     if (base/=2.or.abs(err_k-.5_dp)>1.e-6_dp) error stop 'weakly emitting block'
     thermal=0
-    call thermal_balance(state,flux,thermal,err_k,base)
+    call thermal_balance(state,flux,gross,thermal,err_k,base)
     if (err_k<1.e10_dp) error stop 'unbalanced transparent block'
-    flux(2)=1.e-12_dp
-    call thermal_balance(state,flux,thermal,err_k,base)
+    flux(2)=epsilon(1._dp)*gross(2)
+    call thermal_balance(state,flux,gross,thermal,err_k,base)
     if (err_k/=0) error stop 'balanced transparent block'
+
+    ! The whole upper block balances. Its top cell alone would need
+    ! downward convection, even though the flux is less than 1e-10 W/m².
+    flux(2)=0
+    flux(3)=-6.e-11_dp
+    thermal(4,4)=-1.e-11_dp
+    call thermal_balance(state,flux,gross,thermal,err_k,base)
+    if (base/=3.or.abs(err_k-6)>0.01_dp) error stop 'weakly heated neutral layer'
+    flux(3)=-flux(3)
+    call thermal_balance(state,flux,gross,thermal,err_k,base)
+    if (err_k/=0) error stop 'upward convection can balance cooling'
   end subroutine
 
   subroutine test_refresh()
@@ -278,6 +290,10 @@ contains
     flux=0
     call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
     if (.not.ok.or.any(change).or.any(z/=state).or.any(w/=0)) error stop 'neutral tie'
+    flux(1)=-3.e-10_dp
+    call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
+    if (.not.ok.or..not.change(2)) error stop 'weak negative flux must open a gap'
+    flux(1)=0
     free(2)=.true.
     call solve_face(state,flux,a,mass,dt,free,z,w,change,orientation,ok)
     if (.not.ok.or.any(change).or.any(z/=state).or.any(w/=0)) error stop 'open tie'

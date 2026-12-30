@@ -7,17 +7,22 @@ RCESample = namedtuple("RCESample", "step pseudo_time dt T_surf flux_error top_i
 cdef int _rce_max_steps
 cdef double _rce_flux_atol, _rce_dt_initial, _rce_jacobian_eps, _rce_max_dlnp
 cdef double _rce_dt_growth, _rce_dt_reduction, _rce_max_temperature_change, _rce_max_temperature_error
-cdef double _rce_thermal_atol
+cdef double _rce_thermal_atol, _rce_flux_rtol
 cdef cbool _rce_full_jacobian
 wa_pxd.clima_rce_defaults(&_rce_max_steps, &_rce_flux_atol, &_rce_dt_initial,
                           &_rce_jacobian_eps, &_rce_max_dlnp, &_rce_dt_growth,
                           &_rce_dt_reduction, &_rce_max_temperature_change, &_rce_max_temperature_error,
-                          &_rce_thermal_atol, &_rce_full_jacobian)
+                          &_rce_thermal_atol, &_rce_full_jacobian, &_rce_flux_rtol)
 
 
 @dataclass
 class RCEOptions:
-  """Options copied when a new integration starts. Fluxes use W/m²."""
+  """Options copied when a new integration starts. Fluxes use W/m².
+
+  flux_rtol scales with absorbed stellar plus internal power. Set it to
+  zero to use flux_atol alone. A zero max_temperature_change selects the
+  local temperature-dependent limit. Positive values set a fixed cap in K.
+  """
   max_steps: int = _rce_max_steps
   flux_atol: float = _rce_flux_atol
   dt_initial: float = _rce_dt_initial
@@ -29,6 +34,7 @@ class RCEOptions:
   max_temperature_error: float = _rce_max_temperature_error
   thermal_atol: float = _rce_thermal_atol
   full_jacobian: bool = _rce_full_jacobian
+  flux_rtol: float = _rce_flux_rtol
 
 
 @dataclass(frozen=True, eq=False)
@@ -36,6 +42,7 @@ class RCEResult:
   """Snapshot of the last accepted state. Fluxes in W/m², gaps in K.
 
   The top imbalance is positive downward and includes internal heat.
+  flux_tolerance is the effective limit on flux_error at this state.
   Convective transport is the last linearized step's upward flux, or the
   required equilibrium transport at convergence. It is unavailable before
   the first step unless the initial state already satisfies equilibrium.
@@ -61,6 +68,7 @@ class RCEResult:
   thermal_responses: int = 0
   jacobian_retries: int = 0
   full_jacobian_steps: int = 0
+  flux_tolerance: float = 0.
 
   @property
   def running(self):
@@ -107,7 +115,8 @@ cdef void _start_rce(wa_pxd.AdiabatClimate *ptr, P_i_surf, double T_surf_guess,
                          options.dt_initial, options.jacobian_eps, options.max_dlnp,
                          options.dt_growth, options.dt_reduction,
                          options.max_temperature_change, options.max_temperature_error,
-                         options.thermal_atol, options.full_jacobian, len(species), <char *>names.data,
+                         options.thermal_atol, options.full_jacobian, options.flux_rtol,
+                         len(species), <char *>names.data,
                          pressures.size, <double *>pressures.data, <double *>weights.data, solve, err)
   if err[0]:
     raise ClimaException(err.decode())
@@ -118,7 +127,7 @@ cdef _rce_result(wa_pxd.AdiabatClimate *ptr):
   cdef int counts[8]
   cdef int thermal_block, radiation_columns, thermal_responses, jacobian_retries, full_jacobian_steps
   cdef double thermal_error
-  cdef double time, dt, flux_error, top_imbalance
+  cdef double time, dt, flux_error, top_imbalance, flux_tolerance
   cdef cbool has_flux
   cdef char status[33]
   wa_pxd.adiabatclimate_t_get_size(ptr, &n)
@@ -128,13 +137,14 @@ cdef _rce_result(wa_pxd.AdiabatClimate *ptr):
                           &columns, &max_iterations, counts, &time, &dt, &flux_error,
                           &top_imbalance, <double *>temperature_gap.data,
                           <double *>flux.data, &has_flux, &thermal_error, &thermal_block,
-                          &radiation_columns, &thermal_responses, &jacobian_retries, &full_jacobian_steps)
+                          &radiation_columns, &thermal_responses, &jacobian_retries, &full_jacobian_steps,
+                          &flux_tolerance)
   if status == b'uninitialized':
     raise ClimaException('No RCE stepper result is available.')
   return RCEResult(status.decode(), steps, rejected, calls, solves, time, dt,
                    flux_error, top_imbalance, temperature_gap, flux if has_flux else None,
                    jacobian_columns=columns, max_constraint_iterations=max_iterations,
-                   thermal_error=thermal_error, thermal_block=thermal_block,
+                   thermal_error=thermal_error, thermal_block=thermal_block, flux_tolerance=flux_tolerance,
                    radiation_columns=radiation_columns, thermal_responses=thermal_responses,
                    jacobian_retries=jacobian_retries, full_jacobian_steps=full_jacobian_steps,
                    rejections=dict(cycle=counts[0], iteration_limit=counts[1],

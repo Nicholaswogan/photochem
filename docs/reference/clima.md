@@ -126,19 +126,26 @@ To reuse custom settings, pass the same options object again.
 | Option | Default | Purpose |
 | --- | ---: | --- |
 | `max_steps` | 180 | Maximum accepted steps |
-| `flux_atol` | 0.002 | Absolute equilibrium tolerance in W/m² |
+| `flux_atol` | 1e-10 | Absolute minimum flux tolerance (W/m²) |
+| `flux_rtol` | 1e-6 | Tolerance as a fraction of absorbed stellar plus internal power |
 | `dt_initial` | 100000 | Initial pseudo-timestep in seconds |
 | `jacobian_eps` | 0.02 | Perturbation for direct profile differences (K) |
 | `max_dlnp` | 0.01 | Largest parcel substep in log pressure, from 0.00001 to 0.1 |
 | `dt_growth` | 3 | Multiply the timestep by this factor after acceptance (at least 1) |
 | `dt_reduction` | 0.25 | Multiply the timestep by this factor after a rejected timestep (strictly between 0 and 1) |
-| `max_temperature_change` | 40 | Maximum predicted and actual temperature change at any level, including the surface (K) |
+| `max_temperature_change` | 0 | Local automatic limit at zero, or a fixed positive limit in K |
 | `max_temperature_error` | 5 | Maximum absolute difference between predicted and reconstructed temperatures (K) |
-| `thermal_atol` | 0.1 | Tolerance on the temperature-scaled heating residual (K), or zero for flux-only convergence |
+| `thermal_atol` | 0.005 | Tolerance on the temperature-scaled heating residual (K), or zero for flux-only convergence |
 | `full_jacobian` | `False` | Use complete radiation differences for all required Jacobian columns |
 
-All numeric values must be finite. The two `max_temperature_*` limits must
-be positive and apply to a single step.
+All numeric values must be finite. The flux tolerances must be nonnegative
+with at least one positive. Set `flux_rtol=0` to use only `flux_atol`.
+
+The automatic step limit at each level is the larger of 40 K and
+`(40 / 300) * T`, using the temperature in K at the start of the step.
+A positive `max_temperature_change` overrides this rule at every level.
+The limit applies to both predicted and actual changes, including the
+surface. The separate `max_temperature_error` must be positive.
 
 The default solver perturbs the surface temperature with full radiation
 because this can change pressure and composition throughout the atmosphere.
@@ -205,16 +212,23 @@ The solver checks the following diagnostics using the accepted column.
   internal heating. `flux_error` is the maximum absolute top imbalance,
   absolute imbalance at stable interfaces and downward transport required
   at neutral interfaces, all in W/m².
+- `flux_tolerance` is the larger of `flux_atol` and `flux_rtol * abs(Q)`,
+  in W/m². The solver recalculates `Q` from the net downward stellar flux
+  at the top plus interior heat. This includes reflection and the current
+  illumination geometry. With no stellar radiation, only interior heat
+  sets the relative scale.
 - `thermal_error` measures the remaining heating in K. A block consists of a
   free temperature and the neutral layers connected to it above. The solver
   divides the absolute flux difference across each block by its response to
-  uniform warming at fixed opacity, then reports the largest value. It ignores
-  the first 1e-10 W/m² of imbalance to allow for roundoff. A balanced,
+  uniform warming at fixed opacity. At each neutral interface it also checks
+  the portion of the block above that interface. Only positive heating counts
+  there since upward convection can compensate cooling. Each comparison
+  allows for roundoff in the radiation streams at the boundaries. A balanced,
   fully transparent layer provides no temperature constraint.
-- `thermal_block` locates the bottom of the block with the largest scaled
+- `thermal_block` locates the bottom of the tested region with the largest scaled
   residual. Zero means the surface, one means the lowest atmospheric layer.
 
-Convergence requires `flux_error <= flux_atol` and, unless disabled,
+Convergence requires `flux_error <= flux_tolerance` and, unless disabled,
 `thermal_error <= thermal_atol`. The second test catches weakly emitting
 layers where a small flux error can still correspond to a substantial
 temperature change. The scale estimates a local response and does not bound

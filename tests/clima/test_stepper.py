@@ -36,7 +36,7 @@ def check_column(c, result):
     assert np.all(result.temperature_gap >= 0)
     np.testing.assert_array_equal(result.temperature_gap == 0, c.convecting_with_below)
     lw, sw = c.rad.wrk_ir, c.rad.wrk_sol
-    flux = (sw.fdn_n - sw.fup_n + lw.fdn_n - lw.fup_n + c.surface_heat_flow) * 1e-3
+    flux = ((sw.fdn_n - sw.fup_n) + (lw.fdn_n - lw.fup_n) + c.surface_heat_flow) * 1e-3
     assert flux.shape == c.P_edges.shape == (len(c.T) + 1,)
     assert c.P_edges[0] == c.P_surf and c.P_edges[-1] == c.P_top
     assert np.all(c.P_edges[:-1] > c.P) and np.all(c.P > c.P_edges[1:])
@@ -44,6 +44,9 @@ def check_column(c, result):
     expected = max(abs(flux[-1]), -min(flux),
                    np.max(abs(flux[:-1][~c.convecting_with_below]), initial=0.))
     np.testing.assert_allclose(result.flux_error, expected, atol=1e-10)
+    assert result.flux_tolerance >= 0
+    if result.converged:
+        assert result.flux_error <= result.flux_tolerance
     if result.convective_flux is not None:
         assert np.all(result.convective_flux >= 0)
         assert np.all(result.temperature_gap * result.convective_flux == 0)
@@ -98,10 +101,14 @@ def test_stepper():
     with np.testing.assert_raises(TypeError):
         c.solve_rce(p, 260., initial, options={})
     for key, value in [('dt_growth', .9), ('dt_reduction', 1.), ('dt_reduction', 0.),
+                       ('flux_atol', -1.), ('flux_rtol', -.01), ('flux_rtol', float('nan')),
+                       ('max_temperature_change', -1.),
                        ('max_temperature_change', float('inf')), ('max_temperature_error', 0.),
                        ('thermal_atol', -.1), ('thermal_atol', float('nan'))]:
         with np.testing.assert_raises(clima.ClimaException):
             c.initialize_stepper(p, 260., initial, options=clima.RCEOptions(**{key: value}))
+    with np.testing.assert_raises(clima.ClimaException):
+        c.initialize_stepper(p, 260., initial, options=clima.RCEOptions(flux_atol=0., flux_rtol=0.))
     assert not c.stepper_active()
     returned = c.initialize_stepper(p, 260., initial)
     assert returned is None
@@ -177,6 +184,37 @@ def test_initial_temperature_gaps():
     c.destroy_stepper()
 
 
+def test_flux_tolerance():
+    c = model()
+    p = [0., 1.e4, 1.e6, 0., 0., 0., 0.]
+    t = np.full(12, 220.)
+    # Absorbed stellar flux includes the effect of reflection. Check
+    # the new tolerance after a step as well as at initialization.
+    c.surface_heat_flow = 500.  # 0.5 W/m²
+    opts = clima.RCEOptions(flux_rtol=2.e-6, flux_atol=0.)
+    c.initialize_stepper(p, 300., t, opts)
+    for i in range(2):
+        if i:
+            c.step()
+        sw = c.rad.wrk_sol
+        power = (sw.fdn_n[-1] - sw.fup_n[-1]) * 1.e-3 + .5
+        np.testing.assert_allclose(c.rce_result.flux_tolerance, opts.flux_rtol * power, rtol=1.e-13)
+    c.destroy_stepper()
+    c.rad.photon_scale_factor = 0.
+    c.initialize_stepper(p, 300., t)
+    assert c.rce_result.flux_tolerance == .5e-6
+    c.destroy_stepper()
+    c.surface_heat_flow = 0.
+    c.initialize_stepper(p, 300., t)
+    assert c.rce_result.flux_tolerance == clima.RCEOptions().flux_atol
+    c.destroy_stepper()
+    c.rad.photon_scale_factor = 1.
+    opts = clima.RCEOptions(flux_atol=1.e-7, flux_rtol=0.)
+    c.initialize_stepper(p, 300., t, opts)
+    assert c.rce_result.flux_tolerance == opts.flux_atol
+    c.destroy_stepper()
+
+
 def test_step_limit():
     c = model()
     c.surface_heat_flow = 1000.
@@ -195,6 +233,19 @@ def test_step_limit():
     options.max_steps = 0
     with np.testing.assert_raises(clima.ClimaException):
         c.solve_rce(p, 300., c.T, options=options)
+
+    # Hot layers can take larger steps unless a fixed cap is supplied.
+    c.rad.photon_scale_factor = 30.
+    for cap in (0., 40.):
+        c.initialize_stepper(p, 1500., np.full(12, 1300.), clima.RCEOptions(max_temperature_change=cap))
+        before = np.r_[c.T_surf, c.T]
+        c.step()
+        delta = abs(np.r_[c.T_surf, c.T] - before)
+        if cap:
+            assert delta.max() <= cap
+        else:
+            assert delta.max() > 40. and np.all(delta <= before * (40. / 300.))
+        c.destroy_stepper()
 
 
 def test_stalled_and_restart():
@@ -353,6 +404,7 @@ if __name__ == '__main__':
     test_hydrostatic_profile()
     test_stepper()
     test_initial_temperature_gaps()
+    test_flux_tolerance()
     test_step_limit()
     test_stalled_and_restart()
     test_two_vapors()
