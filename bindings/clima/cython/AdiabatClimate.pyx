@@ -464,7 +464,7 @@ cdef class AdiabatClimate:
     if len(err.strip()) > 0:
       raise ClimaException(err.decode("utf-8").strip())
 
-  def solve_rce(self, P_i_surf, T_surf_guess, T_guess, options=None, *, save_history=False):
+  def solve_rce(self, P_i_surf, T_surf_guess, T_guess, options=None, *, save_history=False, custom_dry_mix=None):
     """Solve for radiative-convective equilibrium with the constrained stepper.
 
     The model retains the last accepted column, including when the solver
@@ -483,6 +483,10 @@ cdef class AdiabatClimate:
     save_history : bool, optional
         Record scalar diagnostics at initialization and after each accepted
         step in the returned result's ``history``.
+    custom_dry_mix : dict[str, array_like], optional
+        A decreasing ``pressure`` grid (dyn/cm²) and one array per prescribed
+        species. The weights split their combined pressure budget. These
+        species remain dry, even if they have saturation data.
 
     Returns
     -------
@@ -490,10 +494,10 @@ cdef class AdiabatClimate:
         Independent snapshot of the final solver diagnostics.
     """
     if not save_history:
-      _start_rce(self._ptr, P_i_surf, T_surf_guess, T_guess, options, True)
+      _start_rce(self._ptr, P_i_surf, T_surf_guess, T_guess, options, custom_dry_mix, True)
       return self.rce_result
 
-    self.initialize_stepper(P_i_surf, T_surf_guess, T_guess, options)
+    self.initialize_stepper(P_i_surf, T_surf_guess, T_guess, options, custom_dry_mix=custom_dry_mix)
     try:
       samples = []
       while True:
@@ -507,11 +511,11 @@ cdef class AdiabatClimate:
     finally:
       self.destroy_stepper()
 
-  def initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, options=None):
+  def initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, options=None, *, custom_dry_mix=None):
     """Initialize a constrained RCE integration and publish the initial column.
 
     Inputs have the same units and ordering as ``solve_rce``. Each integration
-    receives a copy of the supplied ``RCEOptions`` or uses the defaults.
+    copies the supplied ``RCEOptions`` and ``custom_dry_mix`` if provided.
     Starting from the surface, each layer is raised to its lifted parcel
     temperature if colder. Keep physical settings fixed and avoid other
     profile calculations until ``destroy_stepper()``.
@@ -519,7 +523,7 @@ cdef class AdiabatClimate:
     Check ``rce_result.running`` before stepping since the initial profile
     can already be in equilibrium.
     """
-    _start_rce(self._ptr, P_i_surf, T_surf_guess, T_guess, options, False)
+    _start_rce(self._ptr, P_i_surf, T_surf_guess, T_guess, options, custom_dry_mix, False)
 
   def step(self):
     """Attempt one RCE step, including any internal retries.

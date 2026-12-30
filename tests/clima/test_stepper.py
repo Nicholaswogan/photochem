@@ -24,7 +24,14 @@ def check_column(c, result):
     np.testing.assert_allclose(c.f_i.sum(axis=1), 1., atol=1e-12, rtol=0)
     assert sum(result.rejections.values()) == result.rejected
     assert result.max_constraint_iterations <= result.linear_solves
-    assert result.radiation_calls == 1 + result.jacobian_columns + result.steps + (result.status == 'stalled')
+    assert result.radiation_columns <= result.jacobian_columns
+    assert result.radiation_calls == (1 + result.radiation_columns + result.steps +
+                                      result.jacobian_retries + (result.status == 'stalled'))
+    assert result.thermal_responses == 1 + result.steps
+    assert np.isfinite(result.thermal_error) and result.thermal_error >= 0
+    assert 0 <= result.thermal_block <= len(c.T)
+    assert result.jacobian_retries <= result.full_jacobian_steps + (result.status == 'stalled')
+    assert result.full_jacobian_steps <= result.steps
     assert np.all(c.f_i >= 0) and np.all(np.diff(c.P) < 0)
     assert np.all(result.temperature_gap >= 0)
     np.testing.assert_array_equal(result.temperature_gap == 0, c.convecting_with_below)
@@ -54,7 +61,8 @@ def test_stepper():
     with np.testing.assert_raises(TypeError):
         c.solve_rce(p, 260., initial, options={})
     for key, value in [('dt_growth', .9), ('dt_reduction', 1.), ('dt_reduction', 0.),
-                       ('max_temperature_change', float('inf')), ('max_temperature_error', 0.)]:
+                       ('max_temperature_change', float('inf')), ('max_temperature_error', 0.),
+                       ('thermal_atol', -.1), ('thermal_atol', float('nan'))]:
         with np.testing.assert_raises(clima.ClimaException):
             c.initialize_stepper(p, 260., initial, options=clima.RCEOptions(**{key: value}))
     assert not c.stepper_active()
@@ -187,6 +195,78 @@ def test_two_vapors():
     assert np.any(np.all(np.diff(ratios, axis=0) < -1.e-9, axis=1))
 
 
+def test_jacobian_and_thermal_check():
+    c = model()
+    p = [0., 400., 1.e6, 0., 0., 0., 0.]
+    t = np.full(12, 210.)
+    # Make the flux check pass on the initial column. The thermal check
+    # should still hold the solver open until explicitly disabled.
+    options = clima.RCEOptions(flux_atol=1.e6)
+    c.initialize_stepper(p, 290., t, options)
+    assert c.rce_result.running and c.rce_result.thermal_error > options.thermal_atol
+    c.destroy_stepper()
+    options.thermal_atol = 0.
+    ready = c.solve_rce(p, 290., t, options)
+    assert ready.converged and ready.steps == 0
+
+    fast = c.solve_rce(p, 290., t)
+    assert fast.converged and fast.radiation_columns < fast.jacobian_columns
+    assert fast.thermal_error <= clima.RCEOptions().thermal_atol
+    check_column(c, fast)
+    temperatures = np.r_[c.T_surf, c.T]
+    mask = c.convecting_with_below
+    full = c.solve_rce(p, 290., t, clima.RCEOptions(full_jacobian=True, dt_growth=2.))
+    assert full.converged and full.radiation_columns == full.jacobian_columns
+    assert full.full_jacobian_steps == full.steps and full.jacobian_retries == 0
+    check_column(c, full)
+    np.testing.assert_allclose(np.r_[c.T_surf, c.T], temperatures, atol=.15, rtol=0)
+    np.testing.assert_array_equal(c.convecting_with_below, mask)
+
+
+def test_dry_mixture():
+    c = model()
+    p = [270.e6, 400., 1.e6, 0., 0., 0., 0.]
+    t = np.full(12, 210.)
+    options = clima.RCEOptions(max_steps=2)
+    grid = np.array([1.e4, 2.e4, 1.e6])[::-2]
+    dry = {'pressure': grid, 'N2': [2., 1.], 'O2': [0., 3.]}
+    direct = c.solve_rce(p, 290., t, options, custom_dry_mix=dry)
+    target = c.T
+    history = c.solve_rce(p, 290., t, options, custom_dry_mix=dry, save_history=True)
+    assert history.steps == direct.steps == 2 and len(history.history) == 3
+    np.testing.assert_array_equal(c.T, target)
+    c.initialize_stepper(p, 290., t, options, custom_dry_mix=dry)
+    grid[:] = 0
+    dry['N2'][0] = 0
+    while c.rce_result.running:
+        c.step()
+        check_column(c, c.rce_result)
+        # One endpoint is zero for oxygen. Nitrogen stays positive.
+        a = np.clip(np.log(c.P / 1.e6) / np.log(.01), 0., 1.)
+        np.testing.assert_allclose(c.f_i[:, 6] / c.f_i[:, 2], .75*a / .25**a, atol=1.e-12)
+        assert c.f_i_surf[6] == 0.
+        np.testing.assert_allclose(c.f_i_surf[2]*c.P_surf, 1.e6)
+    np.testing.assert_array_equal(c.T, target)
+    c.destroy_stepper()
+
+    # A single pressure prescribes a constant ratio. Even a gas with a
+    # saturation table stays dry if the user includes it in the group.
+    dry = {'pressure': [1.e5], 'CO2': [4.], 'N2': [1.]}
+    c.initialize_stepper([0., 4.e6, 1.e6, 0., 0., 0., 0.], 160., t, custom_dry_mix=dry)
+    np.testing.assert_allclose(c.f_i[:, 1], .8)
+    assert c.P_surf == 5.e6 and c.N_surface[1] == 0
+    c.destroy_stepper()
+
+    for bad in [{}, {'pressure': [1.]}, {'pressure': [1.], 'unknown': [1.]},
+                {'pressure': [1., 2.], 'N2': [1., 2.]}, {'pressure': [1., 1.], 'N2': [1., 2.]},
+                {'pressure': [0.], 'N2': [1.]}, {'pressure': [np.inf], 'N2': [1.]},
+                {'pressure': [1.], 'N2': [-1.]}, {'pressure': [1.], 'N2': [np.nan]},
+                {'pressure': [1.], 'N2': [0.]}, {'pressure': [2., 1.], 'N2': [1.]}]:
+        with np.testing.assert_raises(clima.ClimaException):
+            c.initialize_stepper(p, 290., t, custom_dry_mix=bad)
+        assert not c.stepper_active()
+
+
 def test_repelling_branch():
     # Both starts lie near the same unstable root. An unrestricted Newton
     # step would return to that root from either side.
@@ -209,4 +289,6 @@ if __name__ == '__main__':
     test_step_limit()
     test_stalled_and_restart()
     test_two_vapors()
+    test_jacobian_and_thermal_check()
+    test_dry_mixture()
     test_repelling_branch()
