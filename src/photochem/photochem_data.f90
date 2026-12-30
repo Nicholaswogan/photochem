@@ -11,7 +11,6 @@ module photochem_data
   public :: ParticleXsections
   public :: ParticleOpticalTable
   public :: ElementaryRate, ThreeBodyRate, FalloffRate, PressDependentRate
-  public :: BaseRate, Efficiencies
   public :: gibbs_energy_eval
   public :: parse_reaction
 

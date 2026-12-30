@@ -3,7 +3,6 @@
 import tempfile
 import copy
 import ctypes
-from dataclasses import replace
 import gc
 from pathlib import Path
 from types import SimpleNamespace
@@ -114,87 +113,7 @@ def test_rhs_and_solver_jacobian():
         pc.destroy_stepper()
 
 
-def test_typed_reaction_rates():
-    from photochem import ElementaryRate, FalloffRate, FalloffType, ThreeBodyRate
-
-    inputs = tuple(fixture_file(name) for name in ("settings.yaml", "sun.txt", "atmosphere.txt"))
-    pc = EvoAtmosphere(zahnle_earth, *inputs)
-    state = pc.wrk.usol
-    equations = pc.dat.reaction_equations
-    ids = [
-        equations.index("CH4 + OH => CH3 + H2O"),
-        equations.index("C2H2OH + M => CH2CHO + M"),
-        equations.index("H + H + M => H2 + M"),
-    ]
-    nominal = [pc.get_reaction_rate(i) for i in ids]
-    assert tuple(type(rate) for rate in nominal) == (ElementaryRate, ThreeBodyRate, FalloffRate)
-    baseline = pc.right_hand_side(state, 0.0)
-    baseline_rates = pc.wrk.rx_rates
-    elementary, three_body, falloff = nominal
-    replacements = [
-        replace(elementary, Ea=elementary.Ea + 100.0),
-        replace(three_body, default_efficiency=0.5),
-        replace(falloff, A0=2 * falloff.A0),
-    ]
-    for index, rate in zip(ids, replacements):
-        pc.update_reaction_rate(index, rate)
-        assert pc.get_reaction_rate(index) == rate
-
-    # A manually constructed replacement can omit collider settings.
-    updated_three_body = replacements[1]
-    pc.update_reaction_rate(
-        ids[1], ThreeBodyRate(updated_three_body.A, updated_three_body.b, updated_three_body.Ea)
-    )
-    assert pc.get_reaction_rate(ids[1]) == updated_three_body
-
-    mechanism = Path(zahnle_earth).read_text()
-    edits = (
-        ("A: 2.578403e-17, b: 1.83, Ea: 1396.0", "A: 2.578403e-17, b: 1.83, Ea: 1496.0"),
-        ("type: three-body\n  rate-constant: {A: 1.0e-10, b: 0.0, Ea: 1500.0}",
-         "type: three-body\n  default-efficiency: 0.5\n  rate-constant: {A: 1.0e-10, b: 0.0, Ea: 1500.0}"),
-        ("A: 2.696221e-31, b: -0.6, Ea: 0.0", "A: 5.392442e-31, b: -0.6, Ea: 0.0"),
-    )
-    for old, new in edits:
-        assert mechanism.count(old) == 1
-        mechanism = mechanism.replace(old, new)
-    with tempfile.TemporaryDirectory() as temp:
-        edited_file = Path(temp) / "mechanism.yaml"
-        edited_file.write_text(mechanism)
-        edited = EvoAtmosphere(str(edited_file), *inputs)
-
-    np.testing.assert_array_equal(pc.right_hand_side(state, 0.0), edited.right_hand_side(state, 0.0))
-    np.testing.assert_array_equal(pc.wrk.rx_rates, edited.wrk.rx_rates)
-    np.testing.assert_array_equal(pc.jacobian(state, 0.0), edited.jacobian(state, 0.0))
-    ratio = pc.wrk.rx_rates[:, ids[2]] / baseline_rates[:, ids[2]]
-    assert np.ptp(ratio) > 0.0  # Changing just A0 changes the shape of the curve.
-
-    for index, invalid, message in (
-        (ids[0], three_body, "rate type"),
-        (ids[0], replace(elementary, Ea=np.nan), "finite"),
-        (ids[1], replace(three_body, efficiencies={"N2": 0.5}), "collider species"),
-        (ids[2], replace(falloff, falloff_type=FalloffType.JPLFalloff), "falloff type"),
-    ):
-        before = pc.get_reaction_rate(index)
-        with np.testing.assert_raises_regex(PhotoException, message):
-            pc.update_reaction_rate(index, invalid)
-        assert pc.get_reaction_rate(index) == before
-    for index in (pc.dat.photonums[0] - 1, equations.index("CH3 + H2O => CH4 + OH")):
-        with np.testing.assert_raises_regex(PhotoException, "does not support"):
-            pc.get_reaction_rate(index)
-
-    pc.initialize_stepper(state)
-    try:
-        with np.testing.assert_raises_regex(PhotoException, "destroy_stepper"):
-            pc.update_reaction_rate(ids[0], elementary)
-    finally:
-        pc.destroy_stepper()
-
-    for index, rate in zip(ids, nominal):
-        pc.update_reaction_rate(index, rate)
-    np.testing.assert_array_equal(pc.right_hand_side(state, 0.0), baseline)
-
-
-def test_uniform_rate_scaling():
+def test_reaction_rate_multipliers():
     inputs = tuple(fixture_file(name) for name in ("settings.yaml", "sun.txt", "atmosphere.txt"))
     pc = EvoAtmosphere(zahnle_earth, *inputs)
     nominal = EvoAtmosphere(zahnle_earth, *inputs)
@@ -204,6 +123,7 @@ def test_uniform_rate_scaling():
     reverse = equations.index("CH3 + H2O => CH4 + OH")
     falloff = equations.index("H + H + M => H2 + M")
     falloff_reverse = equations.index("H2 + M => H + H + M")
+    photolysis = pc.dat.photonums[0] - 1
     baseline = pc.right_hand_side(state, 0.0)
     baseline_rates = pc.wrk.rx_rates
     baseline_jacobian = pc.jacobian(state, 0.0)
@@ -231,12 +151,9 @@ def test_uniform_rate_scaling():
         edited_path.write_text(mechanism)
         edited = EvoAtmosphere(str(edited_path), *inputs)
 
-    thermal_rate = pc.get_reaction_rate(thermal)
-    falloff_rate = pc.get_reaction_rate(falloff)
-    pc.update_reaction_rate(thermal, replace(thermal_rate, A=2 * thermal_rate.A))
-    pc.update_reaction_rate(
-        falloff, replace(falloff_rate, A0=2 * falloff_rate.A0, Ainf=2 * falloff_rate.Ainf)
-    )
+    pc.set_reaction_rate_multiplier(thermal, 0.5)
+    pc.set_reaction_rate_multiplier(thermal, 2.0)
+    pc.set_reaction_rate_multiplier(falloff, 2.0)
     perturbed = pc.right_hand_side(state, 0.0)
     assert np.any(perturbed != baseline)
     expected_rates = baseline_rates.copy()
@@ -248,8 +165,26 @@ def test_uniform_rate_scaling():
     )
     np.testing.assert_array_equal(nominal.right_hand_side(state, 0.0), baseline)
 
-    pc.update_reaction_rate(thermal, thermal_rate)
-    pc.update_reaction_rate(falloff, falloff_rate)
+    for invalid_index in (-1, len(equations)):
+        with np.testing.assert_raises_regex(PhotoException, "out of range"):
+            pc.set_reaction_rate_multiplier(invalid_index, 2.0)
+    for unsupported_index in (photolysis, reverse):
+        with np.testing.assert_raises_regex(PhotoException, "forward non-photolysis"):
+            pc.set_reaction_rate_multiplier(unsupported_index, 2.0)
+    for invalid_factor in (0.0, -1.0, np.nan, np.inf):
+        with np.testing.assert_raises_regex(PhotoException, "positive and finite"):
+            pc.set_reaction_rate_multiplier(thermal, invalid_factor)
+
+    pc.initialize_stepper(state)
+    try:
+        with np.testing.assert_raises_regex(PhotoException, "destroy_stepper"):
+            pc.set_reaction_rate_multiplier(thermal, 1.0)
+        assert pc.step() > 0.0
+    finally:
+        pc.destroy_stepper()
+
+    pc.set_reaction_rate_multiplier(thermal, 1.0)
+    pc.set_reaction_rate_multiplier(falloff, 1.0)
     np.testing.assert_array_equal(pc.right_hand_side(state, 0.0), baseline)
     np.testing.assert_array_equal(pc.jacobian(state, 0.0), baseline_jacobian)
 
@@ -1736,8 +1671,7 @@ def main():
     test_package_version_ownership()
     test_runtime_data_defaults()
     test_rhs_and_solver_jacobian()
-    test_uniform_rate_scaling()
-    test_typed_reaction_rates()
+    test_reaction_rate_multipliers()
     test_packaged_solar_spectrum()
     test_component_error_contracts()
     test_exposed_photochem_state()
