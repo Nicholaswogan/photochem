@@ -6,6 +6,7 @@ program test
   call compare_with_legacy()
   call test_linear_extrapolation()
   call test_layer_adding()
+  call test_thermal_response()
   call test_thermal_refinement()
   call test_mixing([0.2d0,0.3d0,0.5d0])
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
@@ -43,6 +44,33 @@ contains
       reflected(i) = up(1)
     enddo
     if (abs(reflected(2)-0.5_dp*(reflected(1)+reflected(3))) > 1.e-10_dp) error stop 'Discontinuous beam'
+  end subroutine
+
+  subroutine test_thermal_response()
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    type(SlabWork) :: work
+    real(dp) :: tau(4),omega(4),g(4),db(5),up(5),down(5),source(5),h(5,5),src(5,5)
+    integer :: j,boundary,scatter
+    call init_slabs(work,4)
+    tau = [0._dp,1.e-7_dp,0.2_dp,10._dp]
+    g = 0.75_dp
+    db = 1
+    ! Fixed-optics transfer is linear in the Planck radiances. Use a
+    ! unit source in each cell to check every entry, including the ends.
+    do scatter = 0,1
+      omega = scatter*[0._dp,1._dp,0.65_dp,0.99_dp]
+      do boundary = 1,2
+        h = 0
+        call thermal_response_band(4,tau,omega,g,0.65_dp,boundary==1,1.e-6_dp,pi*db,h,src)
+        do j = 1,5
+          source = 0
+          source(j) = 1
+          call thermal_transfer(work,4,tau,omega,g,0.65_dp,boundary==1,1.e-6_dp,source,up,down)
+          if (maxval(abs(down-up-h(j,:)))>1.e-12_dp) error stop 'Thermal source response'
+        enddo
+      enddo
+    enddo
   end subroutine
 
   subroutine test_thermal_refinement()

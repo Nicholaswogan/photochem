@@ -85,8 +85,13 @@ contains
       return
     endif
     if (associated(col%height)) then
-      if (size(col%height) /= nz .or. any(col%height <= 0) .or. any(.not.ieee_is_finite(col%height))) then
-        err = 'Expected one finite positive scale height per layer'
+      ! Reject NaNs before ordering comparisons, even with IEEE traps on.
+      if (size(col%height) /= nz .or. any(.not.ieee_is_finite(col%height))) then
+        err = 'Expected one finite scale height per layer'
+        return
+      endif
+      if (any(col%height <= 0)) then
+        err = 'Expected positive scale heights'
         return
       endif
     else if (custom%mode == TAU_MODE_DLOG10P) then
