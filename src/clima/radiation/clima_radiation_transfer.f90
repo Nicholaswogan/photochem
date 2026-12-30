@@ -4,7 +4,7 @@ module clima_radiation_transfer
   use clima_const, only: dp, pi
   implicit none
   private
-  public :: SlabWork, init_slabs, solar_transfer, thermal_transfer
+  public :: SlabWork, init_slabs, solar_transfer, thermal_transfer, thermal_response_band
 
   ! One workspace per worker. The adding sweep overwrites reflectance
   ! and transmittance with the coefficients needed to recover the fluxes.
@@ -90,23 +90,43 @@ contains
     enddo
   end subroutine
 
-  ! Eliminate the diffuse fluxes at the center of two optically identical
-  ! halves. The Planck source is linear in optical depth on each half.
-  pure subroutine join_halves(top, mid, bottom, near, far, r, t, absorption, up, down)
-    real(dp), intent(in) :: top, mid, bottom, near, far
-    real(dp), intent(inout) :: r, t, absorption
-    real(dp), intent(out) :: up, down
-    real(dp) :: up1, down1, up2, down2, gain
-    up1 = pi*(near*top + far*mid)
-    down1 = pi*(near*mid + far*top)
-    up2 = pi*(near*mid + far*bottom)
-    down2 = pi*(near*bottom + far*mid)
-    ! t + absorption = 1 - r, evaluated accurately for high reflectance.
-    gain = t/((t+absorption)*(1+r))
-    up = up1 + gain*(up2+r*down1)
-    down = down2 + gain*(down1+r*up2)
+  ! Optical properties of a full slab and weights for the two linear
+  ! Planck sources. Both the forward and derivative sweeps use this closure.
+  pure subroutine thermal_layer(tau, w0, gt, tau_min, r, t, absorb, near, far, half_r, gain)
+    real(dp), intent(in) :: tau, w0, gt, tau_min
+    real(dp), intent(out) :: r, t, absorb, near, far, half_r, gain
+    real(dp) :: d, b, depth, x, e, p, s, z, u, fac, q
+    ! Hemispheric closure. d=a-b, b=gamma_2, q=exp(-x)*(sinh(x)/x-1).
+    d = 2*(1-w0)
+    b = w0*(1-gt)
+    depth = 0.5_dp*tau
+    x = depth*sqrt(d*(d+2*b))
+    e = exp(-x)
+    p = phi(x, e)
+    s = 0.5_dp*p*(1+e)
+    z = x*p
+    u = depth*s
+    fac = 1/(0.5_dp*(1+e*e)+(d+b)*u)
+    t = e*fac
+    r = b*u*fac
+    absorb = (0.5_dp*z*z+d*u)*fac
+    ! The emitted flux at each face weights the Planck radiance at
+    ! that face by near and the opposite face by far. For an isothermal
+    ! layer their sum must be the slab absorptance, 1 - r - t.
+    if (depth <= tau_min) then
+      far = 0.5_dp*absorb
+    else
+      q = s-e
+      if (x < 0.01_dp) q = e*x*x*(1._dp/6+x*x*(1._dp/120+x*x*(1._dp/5040)))
+      far = (q+0.5_dp*d*depth*p*p)*fac
+    endif
+    near = absorb-far
+    ! Eliminate the interface between identical halves. Evaluate
+    ! 1 - r as t + absorb to avoid cancellation at high reflectance.
+    half_r = r
+    gain = t/((t+absorb)*(1+r))
     t = t*gain
-    absorption = absorption*(1+gain*(1+r))
+    absorb = absorb*(1+gain*(1+r))
     r = r*(1+t)
   end subroutine
 
@@ -116,42 +136,23 @@ contains
     logical, intent(in) :: has_hard_surface
     real(dp), intent(out) :: fup(nz+1), fdn(nz+1)
     type(SlabWork), intent(inout) :: work
-    real(dp) :: d, b, x, e, p, s, z, u, fac, far, near, q, albedo, source, depth, top, bottom
+    real(dp) :: half_r, gain, far, near, up1, down1, up2, down2, albedo, source, depth, top, bottom
     integer :: i
     associate(r => work%r, t => work%t, absorb => work%absorption, su => work%up, sd => work%down)
       do i = 1,nz
-        ! Hemispheric closure. d=a-b, b=gamma_2, q=exp(-x)*(sinh(x)/x-1).
-        d = 2*(1-w0(i))
-        b = w0(i)*(1-gt(i))
-        depth = 0.5_dp*tau(i)
-        x = depth*sqrt(d*(d+2*b))
-        e = exp(-x)
-        p = phi(x, e)
-        s = 0.5_dp*p*(1+e)
-        z = x*p
-        u = depth*s
-        fac = 1/(0.5_dp*(1+e*e)+(d+b)*u)
-        t(i) = e*fac
-        r(i) = b*u*fac
-        absorb(i) = (0.5_dp*z*z+d*u)*fac
-        ! The emitted flux at each face weights the Planck radiance at
-        ! that face by near and the opposite face by far. For an isothermal
-        ! layer their sum must be the slab absorptance, 1 - r - t.
-        if (depth <= tau_min) then
-          far = 0.5_dp*absorb(i)
-        else
-          q = s-e
-          if (x < 0.01_dp) q = e*x*x*(1._dp/6+x*x*(1._dp/120+x*x*(1._dp/5040)))
-          far = (q+0.5_dp*d*depth*p*p)*fac
-        endif
-        near = absorb(i)-far
+        call thermal_layer(tau(i), w0(i), gt(i), tau_min, r(i), t(i), absorb(i), near, far, half_r, gain)
         ! Interior faces share radiances. At the top use the highest cell,
         ! and at the bottom use the existing lower boundary radiance.
         top = bplanck(i)
         bottom = bplanck(i+1)
         if (i > 1) top = 0.5_dp*(bplanck(i-1)+bplanck(i))
         if (i < nz) bottom = 0.5_dp*(bplanck(i)+bplanck(i+1))
-        call join_halves(top, bplanck(i), bottom, near, far, r(i), t(i), absorb(i), su(i), sd(i))
+        up1 = pi*(near*top + far*bplanck(i))
+        down1 = pi*(near*bplanck(i) + far*top)
+        up2 = pi*(near*bplanck(i) + far*bottom)
+        down2 = pi*(near*bottom + far*bplanck(i))
+        su(i) = up1 + gain*(up2+half_r*down1)
+        sd(i) = down2 + gain*(down1+half_r*up2)
       enddo
       if (has_hard_surface) then
         albedo = 1-emissivity
@@ -165,6 +166,74 @@ contains
       endif
       call add_slabs(nz, r, t, absorb, su, sd, albedo, source, fup, fdn)
     end associate
+  end subroutine
+
+  ! Differentiate net downward flux at all interfaces with optics fixed.
+  ! db includes pi, quadrature weight and band width. The first dimension
+  ! spans all temperature perturbations, ordered from TOA to surface.
+  pure subroutine thermal_response_band(n, tau, w0, gt, emissivity, hard_surface, tau_min, db, response, src)
+    integer, intent(in) :: n
+    real(dp), intent(in) :: tau(n), w0(n), gt(n), emissivity, tau_min, db(n+1)
+    logical, intent(in) :: hard_surface
+    real(dp), intent(inout) :: response(n+1,n+1)
+    real(dp), intent(out) :: src(n+1,n+1)
+    real(dp) :: r(n), t, absorb, near, far, half_r, gain, depth, a, b, c, left, right
+    real(dp) :: reflect, loss(n+1), down(n+1), trans(n), inv(n), sd(-1:1,n), fac
+    integer :: i, m
+
+    m = n+1
+    src(:,m) = 0
+    if (hard_surface) then
+      reflect = 1-emissivity
+      loss(m) = emissivity
+      src(m,m) = emissivity*db(m)
+    else
+      reflect = 0
+      loss(m) = 1
+      src(m,m) = db(m)
+      depth = 0.5_dp*tau(n)
+      if (depth > tau_min) then
+        src(m,m) = src(m,m)+0.5_dp*db(m)/depth
+        src(n,m) = -0.5_dp*db(n)/depth
+      endif
+    endif
+    ! As in add_slabs, U = reflect*D + source, with loss = 1-reflect.
+    ! Only the source changes with temperature. Store its gradient in src.
+    do i = n, 1, -1
+      call thermal_layer(tau(i), w0(i), gt(i), tau_min, r(i), t, absorb, near, far, half_r, gain)
+      inv(i) = 1/(loss(i+1)+reflect*(t+absorb))
+      trans(i) = t*inv(i)
+      fac = trans(i)*reflect
+      loss(i) = absorb+trans(i)*(loss(i+1)+reflect*absorb)
+      reflect = r(i)+t*fac
+      src(:,i) = trans(i)*src(:,i+1)
+
+      ! The upward source weights top, center, bottom by a,b,c. The
+      ! downward source reverses these weights. Split shared faces.
+      a = near+gain*half_r*far
+      b = far+gain*near*(1+half_r)
+      c = gain*far
+      left = merge(0.5_dp,0._dp,i>1)
+      right = merge(0.5_dp,1._dp,i<n)
+      if (i > 1) then
+        sd(-1,i) = left*c*db(i-1)
+        src(i-1,i) = src(i-1,i)+left*a*db(i-1)+fac*sd(-1,i)
+      endif
+      sd(0,i) = (b+(1-left)*c+(1-right)*a)*db(i)
+      sd(1,i) = right*a*db(i+1)
+      src(i,i) = src(i,i)+(b+(1-left)*a+(1-right)*c)*db(i)+fac*sd(0,i)
+      src(i+1,i) = src(i+1,i)+right*c*db(i+1)+fac*sd(1,i)
+    enddo
+
+    ! No incident thermal radiation. Recover d(D-U) = loss*dD - d(source).
+    response(:,1) = response(:,1)-src(:,1)
+    down = 0
+    do i = 1,n
+      down = trans(i)*down+(r(i)*inv(i))*src(:,i+1)
+      if (i > 1) down(i-1) = down(i-1)+inv(i)*sd(-1,i)
+      down(i:i+1) = down(i:i+1)+inv(i)*sd(0:1,i)
+      response(:,i+1) = response(:,i+1)+loss(i+1)*down-src(:,i+1)
+    enddo
   end subroutine
 
   pure subroutine solar_transfer(work, nz, tau_in, w0_in, gt_in, u0, Rsfc, amean, fup, fdn)

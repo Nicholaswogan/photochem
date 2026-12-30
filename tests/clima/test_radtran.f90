@@ -127,6 +127,7 @@ contains
   subroutine test_Radtran()
     use iso_fortran_env, only: output_unit
     use clima, only: Radtran, TAU_MODE_DZ
+    use clima_radtran, only: thermal_response
     use clima_types, only: AtmosphereFile, unpack_atmospherefile
     use clima_eqns, only: vertical_grid
     use clima_const, only: k_boltz, dp
@@ -217,6 +218,33 @@ contains
     close(1)
 
     write(output_unit,'(a)') rad%opacities2yaml()
+
+    ! Compare a directional derivative to two complete fixed-opacity
+    ! sweeps, including both ends of the column and shared interior faces.
+    block
+      real(dp), parameter :: eps = 0.002_dp
+      real(dp) :: h(nz+1,nz+1), v(nz+1), base(nz+1), trial(nz+1), fd(nz+1)
+      integer :: boundary, sign
+      base = [T(1)+10,T]
+      v = [(cos(real(i,dp)),i=1,nz+1)]
+      rad%surface_emissivity = 0.72_dp
+      do boundary = 1,2
+        rad%has_hard_surface = boundary==1
+        call thermal_response(rad,base,h,err)
+        call check_error(err)
+        fd = 0
+        do sign = -1,1,2
+          trial = base+sign*eps*v
+          call rad%radiate(trial(1),trial(2:),P,densities,dz,pdensities,radii, &
+                           compute_solar=.false.,compute_opacity=.false.,err=err)
+          call check_error(err)
+          fd = fd+sign*rad%f_total*1.e-3_dp/(2*eps)
+        enddo
+        if (maxval(abs(fd-matmul(h,v)))>1.e-7_dp*max(1._dp,maxval(abs(fd)))) error stop 'Thermal derivative'
+      enddo
+      rad%has_hard_surface = .true.
+      rad%surface_emissivity = 1
+    end block
 
     ! Test custom opacity
     block

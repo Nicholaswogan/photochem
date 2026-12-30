@@ -7,6 +7,7 @@ module clima_radtran
   use clima_radiation, only: RadiationBoundary, RadiationWork, init_work, init_channel, solve_channel, net_flux
   implicit none
   private
+  public :: thermal_response
   public :: Radtran, RTChannel, ClimaRadtranWrk, TAU_MODE_DZ, TAU_MODE_DLOG10P
 
   ! Keep the unscaled solution until the climate solver accepts the column.
@@ -81,6 +82,61 @@ module clima_radtran
   end interface
 
 contains
+
+  ! Net downward longwave flux derivative (W/m^2/K) at the most recent
+  ! optical state. Both axes start at the surface. Call before staging
+  ! another column, which would overwrite these optical properties.
+  subroutine thermal_response(rad, temp, h, err)
+    use clima_const, only: pi, plank, k_boltz_si
+    use clima_eqns, only: planck_fcn
+    use clima_radiation_transfer, only: thermal_response_band
+    use clima_radiation_opacity, only: worker_count
+    type(Radtran), intent(in) :: rad
+    real(dp), intent(in) :: temp(rad%nz+1)
+    real(dp), intent(out) :: h(rad%nz+1,rad%nz+1)
+    character(:), allocatable, intent(out) :: err
+    real(dp), allocatable :: src(:,:), band(:,:), total(:,:)
+    real(dp) :: db(rad%nz+1), nu, x, t
+    integer :: m, i, j, k, l, threads
+
+    if (.not.rad%has_opacity) then
+      err = 'Thermal response requires a column with computed opacity'
+      return
+    endif
+    m = rad%nz+1
+    allocate(total(m,m))
+    total = 0
+    threads = worker_count(rad%ir%nw)
+    !$omp parallel num_threads(threads) private(src,band,db,nu,x,t,i,j,k,l)
+    allocate(src(m,m),band(m,m))
+    !$omp do ordered schedule(static,1)
+    do j = 1,rad%ir%nw
+      nu = 0.5_dp*(rad%ir%freq(j)+rad%ir%freq(j+1))
+      do i = 1,m
+        t = temp(m+1-i)
+        x = plank*nu/(k_boltz_si*t)
+        db(i) = planck_fcn(nu,t)*x/(t*(1-exp(-x)))
+      enddo
+      db = db*(pi*0.001_dp*(rad%ir%freq(j)-rad%ir%freq(j+1)))
+      l = rad%ir%ind_start+j-1
+      band = 0
+      do k = 1,size(rad%model%weights)
+        call thermal_response_band(m-1,rad%optics%tau(:,k,l),rad%optics%omega(:,k,l),rad%optics%g(:,l), &
+          rad%surface_emissivity(j),rad%has_hard_surface,rad%ir_tau_min,db*rad%model%weights(k),band,src)
+      enddo
+      ! Sum in wavelength order regardless of the number of workers.
+      !$omp ordered
+      total = total+band
+      !$omp end ordered
+    enddo
+    !$omp end do
+    deallocate(src,band)
+    !$omp end parallel
+    do j = 1,m
+      h(:,j) = total(m+1-j,m:1:-1)
+    enddo
+    if (.not.all(ieee_is_finite(h))) err = 'Nonfinite thermal flux derivative'
+  end subroutine
 
   function create_Radtran_files(settings_f, star_f, num_zenith_angles, surface_albedo, nz, datadir, err) result(rad)
     use clima_types, only: ClimaSettings
