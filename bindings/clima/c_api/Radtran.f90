@@ -122,6 +122,25 @@ end subroutine
 !!! getters and setters !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!
 
+subroutine radtran_f_total_get_size(ptr, dim1) bind(c)
+  use clima, only: Radtran
+  type(c_ptr), value, intent(in) :: ptr
+  integer(c_int), intent(out) :: dim1
+  type(Radtran), pointer :: rad
+  call c_f_pointer(ptr, rad)
+  dim1 = size(rad%f_total,1)
+end subroutine
+
+subroutine radtran_f_total_get(ptr, dim1, arr) bind(c)
+  use clima, only: Radtran
+  type(c_ptr), value, intent(in) :: ptr
+  integer(c_int), intent(in) :: dim1
+  real(c_double), intent(out) :: arr(dim1)
+  type(Radtran), pointer :: rad
+  call c_f_pointer(ptr, rad)
+  arr = rad%f_total
+end subroutine
+
 subroutine radtran_zenith_u_get_size(ptr, dim1) bind(c)
   use clima, only: Radtran
   type(c_ptr), value, intent(in) :: ptr

@@ -102,7 +102,8 @@ c.make_profile(surface_temperature, surface_partial_pressures)
 # %% [markdown]
 # The object `c` now has attributes that describe the atmosphere:
 #
-# - `c.P`, pressures in atmospheric layers (dyn cm⁻²)
+# - `c.P`, pressures at layer centers (dyn cm⁻²)
+# - `c.P_edges`, pressures at the flux interfaces (dyn cm⁻²)
 # - `c.P_surf`, surface pressure (dyn cm⁻²)
 # - `c.T`, temperature in atmospheric layers (K)
 # - `c.f_i`, mixing ratios of all species in atmospheric layers (2-D array)
@@ -272,15 +273,10 @@ plt.show()
 # %%
 fig, ax = plt.subplots(figsize=(5, 4))
 
-total_radiative_flux = (
-    c.rad.wrk_sol.fdn_n[1:-2:2]
-    - c.rad.wrk_sol.fup_n[1:-2:2]
-    + c.rad.wrk_ir.fdn_n[1:-2:2]
-    - c.rad.wrk_ir.fup_n[1:-2:2]
-)
-total_radiative_flux *= 1.0e-3  # mW/m^2 to W/m^2
+# Fluxes are defined at interfaces from the surface to the top of the atmosphere.
+total_radiative_flux = c.rad.f_total * 1.0e-3  # mW/m^2 to W/m^2
 
-ax.plot(total_radiative_flux, c.P / 1.0e6)
+ax.plot(total_radiative_flux, c.P_edges / 1.0e6)
 ax.axvline(0.0, color="black", linewidth=1, linestyle="--")
 
 ax.set_yscale("log")

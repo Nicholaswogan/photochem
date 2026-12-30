@@ -47,7 +47,6 @@ def test_runtime_data_defaults():
         str(clima_test_dir / "species.yaml"),
         str(clima_test_dir / "settings_adiabat.yaml"),
         str(clima_test_dir / "sun.txt"),
-        double_radiative_grid=False,
     )
     assert c.P.size > 0
 

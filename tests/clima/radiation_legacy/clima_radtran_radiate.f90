@@ -1,27 +1,27 @@
-module clima_radtran_radiate
+module legacy_radtran_radiate
   use clima_const, only: dp
   implicit none
 
 contains
-  
+
   subroutine radiate(rtc, op, opr, rw, &
                      surface_emissivity, &
                      surface_albedo, has_hard_surface, ir_tau_min, diurnal_fac, photons_sol, &
                      zenith_u, zenith_weights, &
                      T_surface, T, &
                      fup_a, fdn_a, fup_n, fdn_n, amean, tau_band)
-    use clima_radtran_types, only: OpticalProperties, OpticalPropertiesResult, &
+    use legacy_radtran_types, only: OpticalProperties, OpticalPropertiesResult, &
                                    RTChannel, RadiateWork, RadiateBinWork
-    use clima_radtran_types, only: SolarChannel, IRChannel
+    use legacy_radtran_types, only: SolarChannel, IRChannel
     use clima_eqns, only: planck_fcn
-    use clima_radtran_twostream, only: two_stream_solar, two_stream_ir
+    use legacy_radtran_twostream, only: two_stream_solar, two_stream_ir
     use clima_const, only: plank, c_light
-    
+
     type(RTChannel), intent(in) :: rtc
     type(OpticalProperties), target, intent(in) :: op
     type(OpticalPropertiesResult), target, intent(in) :: opr
     type(RadiateWork), target, intent(inout) :: rw
-    
+
     real(dp), intent(in) :: surface_emissivity(:) !! Surface emissivity (Needed only for IR)
 
     real(dp), intent(in) :: surface_albedo(:) !! Surface albedo (Needed only for solar)
@@ -32,13 +32,13 @@ contains
 
     real(dp), intent(in) :: zenith_u(:) !! cos(zenith angles) to average stellar flux over.
                                         !! SHOULD BE SIZE 1 array for IR with any value.
-    real(dp), intent(in) :: zenith_weights(:) !! Weights for integrating over zenith angle. 
+    real(dp), intent(in) :: zenith_weights(:) !! Weights for integrating over zenith angle.
                                               !! SHOULD BE SIZE 1 array for IR equal to 1.0.
     real(dp), intent(in) :: T_surface !! Surface Tempeature (K) (Needed only for solar)
-    real(dp), intent(in) :: T(:) !! (nz) Temperature (K) 
+    real(dp), intent(in) :: T(:) !! (nz) Temperature (K)
     real(dp), intent(out) :: fup_a(:,:), fdn_a(:,:) !! (nz+1,nw) mW/m2/Hz in each wavelength bin
                                                     !! at the edges of the vertical grid
-    real(dp), intent(out) :: fup_n(:), fdn_n(:) !! (nz+1) mW/m2 at the edges of the vertical grid 
+    real(dp), intent(out) :: fup_n(:), fdn_n(:) !! (nz+1) mW/m2 at the edges of the vertical grid
                                                 !! (integral of fup_a and fdn_a over wavelength grid)
     real(dp), intent(out) :: amean(:,:) !! (nz+1,nw) Mean intensity in photons/cm^2/s (Only for Solar)
     real(dp), intent(out) :: tau_band(:,:) !! (nz,nw) The optical depth of each layer
@@ -46,7 +46,7 @@ contains
     integer :: l, nz
 
     nz = size(opr%tau_band,1)
-    
+
     !$omp parallel private(l)
     !$omp do
     do l = rtc%ind_start,rtc%ind_end; block
@@ -134,7 +134,7 @@ contains
         endif
 
       enddo
-      
+
       ! save results. Here I reverse order so that
       ! fup_a(1,l) is ground level.
       do i = 1,nz+1
@@ -152,7 +152,7 @@ contains
         n = nz+1-i
         tau_band(i,ll) = opr%tau_band(n,l) ! band optical thickness
       enddo
-      
+
     endblock; enddo
     !$omp enddo
     !$omp end parallel
@@ -160,7 +160,7 @@ contains
     block
     integer :: i
     real(dp) :: avg_freq, avg_wavl, dfreq
-  
+
     ! In Solar case, units for fup_a and fdn_a are unit-less.
     ! need to multiply by photons_sol (mW/m2/Hz). Then
     ! fup_a and fdn_a are in units mW/m2/Hz.
@@ -178,7 +178,7 @@ contains
         amean(:,l) = amean(:,l)*(avg_wavl/(plank*c_light*1.0e16_dp))*(rtc%wavl(l+1) - rtc%wavl(l))
       enddo
     endif
-    
+
     ! Integrate fluxes over wavelength or frequency grid.
     ! Units for fup_n and fdn_n are mW/m^2.
     fup_n = 0.0_dp
@@ -192,8 +192,7 @@ contains
     enddo
 
     end block
-  
+
   end subroutine
-  
+
 end module
-  

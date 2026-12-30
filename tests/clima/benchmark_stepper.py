@@ -4,7 +4,8 @@ OPENBLAS_NUM_THREADS=1 python tests/clima/benchmark_stepper.py --jobs 4 > result
 
 Inputs and comparison temperatures come from the 3259e8b research branch.
 For one volatile the references use its single-species integrator. Mixed
-cases use the curved rainout path. Different detected roots merit investigation.
+cases use the curved rainout path. The reference used a doubled grid with extra
+top layers. Expect nonzero delta_K for the centered discretization.
 """
 import argparse
 import csv
@@ -38,7 +39,7 @@ def run(row):
         initial = np.maximum(float(row["floor_K"]), ts * (c.P / c.P_surf)**float(row["exponent"]))
         c.destroy_stepper()
         r = c.solve_rce(p, ts, initial, options=options)
-        check_column(c, r, 2)
+        check_column(c, r)
         delta = c.T_surf - float(row["reference_K"])
         return [r.status, r.steps, r.radiation_calls, r.flux_error, c.T_surf, delta,
                 round(perf_counter() - start, 3), "", r.rejected, r.linear_solves, r.jacobian_columns,

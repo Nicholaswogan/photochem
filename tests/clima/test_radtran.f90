@@ -1,13 +1,128 @@
 
 program test
+  use test_radtran_equivalence, only: compare_with_legacy
   implicit none
 
+  call compare_with_legacy()
   call test_linear_extrapolation()
+  call test_layer_adding()
+  call test_thermal_refinement()
+  call test_mixing([0.2d0,0.3d0,0.5d0])
+  call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
   call test_Radtran()
   call test_custom_optical_properties()
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
+
+  subroutine test_layer_adding()
+    use ieee_arithmetic, only: ieee_is_finite
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    type(SlabWork) :: work
+    real(dp) :: optical_depth(2), omega(2), g(2), source(3), up(3), down(3), photons(3), reflected(3), mu
+    integer :: i
+    call init_slabs(work,2)
+    optical_depth = [0._dp,1.e3_dp]
+    source = 2
+    omega = 0
+    g = 0
+    call thermal_transfer(work,2,optical_depth,omega,g,1._dp,.true.,1.e-6_dp,source,up,down)
+    if (maxval(abs(up-2*pi)) > 1.e-12_dp .or. any(down(:2) /= 0) .or. abs(down(3)-2*pi) > 1.e-12_dp) &
+      error stop 'Transparent and opaque isothermal layers'
+    optical_depth = [0.2_dp,2._dp]
+    omega = 1
+    call solar_transfer(work,2,optical_depth,omega,g,0.5_dp,1._dp,photons,up,down)
+    if (maxval(abs(up-down)) > 1.e-12_dp) error stop 'Conservative scattering over a reflecting surface'
+    omega = 0.5_dp
+    do i = 1,3
+      ! At mu = sqrt(2/3) the direct and diffuse attenuation rates coincide.
+      mu = sqrt(2._dp/3) + (i-2)*1.e-6_dp
+      call solar_transfer(work,2,optical_depth,omega,g,mu,0.2_dp,photons,up,down)
+      if (any(.not.ieee_is_finite(up+down+photons))) error stop 'Nonfinite resonant beam'
+      reflected(i) = up(1)
+    enddo
+    if (abs(reflected(2)-0.5_dp*(reflected(1)+reflected(3))) > 1.e-10_dp) error stop 'Discontinuous beam'
+  end subroutine
+
+  subroutine test_thermal_refinement()
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    implicit none
+    type(SlabWork) :: work
+    real(dp) :: tau(32), zero(32), b(33), up(33), down(33), x, error, previous, u, d
+    integer :: i, n, level
+
+    ! Pure absorption with B(x)=1+x^2 for optical depth x measured
+    ! down from the top. Solve U'=2(U-B), D'=2(B-D) in units of pi,
+    ! with U(1)=2 at the black surface and D(0)=0 at the top.
+    zero = 0
+    previous = huge(1._dp)
+    do level = 3,5
+      n = 2**level
+      call init_slabs(work,n)
+      tau = 1._dp/n
+      b(1:n) = [(1+((i-.5_dp)/n)**2,i=1,n)]
+      b(n+1) = 2
+      call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+      error = 0
+      do i = 1,n+1
+        x = real(i-1,dp)/n
+        u = 1.5_dp+x**2+x-1.5_dp*exp(2*(x-1))
+        d = 1.5_dp+x**2-x-1.5_dp*exp(-2*x)
+        error = max(error,abs(up(i)/pi-u),abs(down(i)/pi-d))
+      enddo
+      if (error > 1._dp/n**2 .or. error > previous/3.5_dp) error stop 'Expected second-order thermal refinement'
+      previous = error
+    enddo
+  end subroutine
+
+  subroutine test_mixing(weights)
+    use clima_const, only: dp
+    use clima_radiation_mixing
+    use clima_eqns, only: weights_to_bins
+    use futils_mrgrnk, only: mrgrnk
+    use futils, only: rebin
+    real(dp), intent(in) :: weights(:)
+    type(MixingPlan) :: plan
+    type(MixingWork) :: work
+    real(dp) :: a(size(weights)), b(size(weights)), actual(size(weights)), expected(size(weights))
+    real(dp) :: sums(size(weights)**2), product(size(weights)**2)
+    real(dp) :: edge(size(weights)+1), product_edge(size(weights)**2+1)
+    integer :: rank(size(weights)**2), n, i, j
+    character(:), allocatable :: err
+
+    call init_mixing(plan,weights,err)
+    if (allocated(err)) error stop err
+    call init_mixing_work(plan,work)
+    n = size(weights)
+    call weights_to_bins(weights,edge)
+    do i = 1,n
+      product((i-1)*n+1:i*n) = weights(i)*weights
+    enddo
+    do j = 1,5
+      a = [(real(i,dp),i=1,n)]
+      b = a
+      select case(j)
+      case(1)
+        b = 0
+      case(2)
+        a = 0
+      case(3)
+        b = b(n:1:-1)
+      case(4)
+        a = 1.e20_dp
+      end select
+      do i = 1,n
+        sums((i-1)*n+1:i*n) = a(i)+b
+      enddo
+      call mrgrnk(sums,rank)
+      call weights_to_bins(product(rank),product_edge)
+      call rebin(product_edge,sums(rank),edge,expected)
+      call mix_pair(plan,work,a,b,actual)
+      if (any(abs(actual-expected) > 1.e-13_dp*max(1._dp,abs(expected)))) error stop 'Incorrect overlap weights'
+    enddo
+  end subroutine
 
   subroutine test_Radtran()
     use iso_fortran_env, only: output_unit
@@ -67,6 +182,10 @@ contains
 
     pdensities(:,:) = 1.0_dp
     radii(:,:) = 1.0e-5_dp
+    call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_solar=.false.,err=err)
+    if (.not.allocated(err)) error stop 'Reused solar radiation before the first solve'
+    call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_opacity=.false.,err=err)
+    if (.not.allocated(err)) error stop 'Reused opacity before the first solve'
     
     call rad%radiate(T(1), T, P, densities, dz, pdensities, radii, err=err)
     if (allocated(err)) then
@@ -74,6 +193,19 @@ contains
       stop 1
     endif
 
+    block
+      real(dp) :: solar(nz+1), net(nz+1)
+      solar = rad%wrk_sol%fdn_n
+      net = rad%f_total
+      call rad%apply_radiation_enhancement(1.2_dp)
+      call rad%apply_radiation_enhancement(1.5_dp)
+      if (any(rad%wrk_sol%fdn_n /= 1.5_dp*solar)) error stop 'Accumulated solar enhancement'
+      call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_solar=.false.,compute_opacity=.false.,err=err)
+      call check_error(err)
+      if (any(rad%wrk_sol%fdn_n /= 1.5_dp*solar)) error stop 'Lost solar enhancement during reuse'
+      call rad%apply_radiation_enhancement(1._dp)
+      if (any(rad%f_total /= net)) error stop 'Reuse changed the radiation balance'
+    end block
     print*,rad%wrk_sol%fdn_n(nz+1)*1.0e-3_dp
 
     open(unit=1,file=output_file('ModernEarth.dat'),form='unformatted',status='replace')
@@ -106,6 +238,8 @@ contains
       endif
 
       call rad%unset_custom_optical_properties()
+      call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,compute_opacity=.false.,err=err)
+      if (.not.allocated(err)) error stop 'Reused stale custom opacity'
     end block
 
   end subroutine
@@ -154,11 +288,11 @@ contains
 
   subroutine test_custom_optical_properties()
     use clima, only: AdiabatClimate, Radtran, dp, TAU_MODE_DZ, TAU_MODE_DLOG10P
-    use clima_const, only: Rgas, k_boltz
+    use clima_const, only: Rgas
     use clima_test_paths, only: fixture_file, data_dir
     type(AdiabatClimate) :: c
     character(:), allocatable :: err
-    real(dp), allocatable :: mix(:,:), expected(:), tau(:), w(:), g(:)
+    real(dp), allocatable :: mix(:,:), expected(:), baseline(:)
     real(dp) :: pressure(3), temperature(3), dtau(2,2), w0(2,2), g0(2,2), isr, olr
     integer :: mode, i, j
 
@@ -171,7 +305,7 @@ contains
       real(dp) :: T(nz), P(nz), dz(nz)
       real(dp), allocatable :: densities(:,:), pdensities(:,:), radii(:,:)
       real(dp) :: dtau(2,2), w0(2,2), g0(2,2)
-      real(dp) :: height(nz), flux(nz+1), tau(nz), w(nz), g(nz), expected(nz)
+      real(dp) :: height(nz), flux(nz+1), tau(nz), expected(nz), weight
       rad = Radtran(fixture_file('settings_radtran.yaml'), fixture_file('sun.txt'), &
                     2, 0.15_dp, nz, data_dir, err)
       call check_error(err)
@@ -179,11 +313,20 @@ contains
       P = [1.0_dp, 0.1_dp, 0.01_dp, 0.001_dp]
       dz = 1.0e5_dp
       allocate(densities(nz,rad%ng), pdensities(nz,rad%np), radii(nz,rad%np))
-      do i = 1,rad%ng
-        densities(:,i) = P*1.0e6_dp/(k_boltz*T*rad%ng)
-      enddo
+      ! Isolate custom extinction. Account for the stored quadrature
+      ! weights (which may sum to slightly less or more than one).
+      densities = 0
       pdensities = 0.0_dp
       radii = 1.0e-5_dp
+      dtau = 1._dp/dz(1)
+      w0 = 0
+      g0 = 0
+      call rad%set_custom_optical_properties([1._dp,2._dp],[1._dp,.1_dp],dtau,w0,g0,TAU_MODE_DZ,err)
+      call check_error(err)
+      call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,err=err)
+      call check_error(err)
+      weight = rad%wrk_ir%tau_band(1,1)
+      if (abs(weight-1) > 1.e-6_dp) error stop 'Unit optical depth'
       dtau = 1.0e-7_dp
       w0 = 0.5_dp
       g0 = 0.3_dp
@@ -193,7 +336,7 @@ contains
       call rad%radiate(T(1), T, P, densities, dz, pdensities, radii, err=err)
       call check_error(err)
       flux = rad%f_total
-      call rad%op%custom_optical_properties(log10(P*1.0e6_dp), dz, 1, tau, w, g)
+      tau = rad%wrk_ir%tau_band(:,1)/weight
       if (any(abs(tau - 1.0e-7_dp*dz) > 1.0e-12_dp)) error stop 'Incorrect per-cm optical depth'
 
       dtau = 1.0e-7_dp*1.0e6_dp*log(10.0_dp)
@@ -208,13 +351,13 @@ contains
       if (any(abs(rad%f_total - flux) > 1.0e-10_dp*max(1.0_dp, abs(flux)))) then
         error stop 'Optical-depth modes give different fluxes'
       endif
-      ! Check varying scale heights and both dimensionless properties.
+      ! Check varying scale heights.
       height = [(1.0e6_dp + i*1.0e4_dp, i=1,nz)]
       expected = dtau(1,1)*dz/(height*log(10.0_dp))
-      call rad%op%custom_optical_properties(log10(P*1.0e6_dp), dz, 1, tau, w, g, height)
+      call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,scale_height=height,err=err)
+      call check_error(err)
+      tau = rad%wrk_ir%tau_band(:,1)/weight
       if (any(abs(tau - expected) > 1.0e-12_dp)) error stop 'Incorrect per-decade optical depth'
-      if (any(abs(w - 0.5_dp) > 1.0e-12_dp)) error stop 'Incorrect custom albedo'
-      if (any(abs(g - 0.3_dp) > 1.0e-12_dp)) error stop 'Incorrect custom asymmetry'
 
       call rad%radiate(T(1), T, P, densities, dz, pdensities, radii, scale_height=height(:nz-1), err=err)
       if (.not.allocated(err)) error stop 'Wrong scale-height shape was accepted'
@@ -240,17 +383,22 @@ contains
         call rad%set_custom_optical_properties([1.0_dp, 2.0_dp], [10.0_dp, 1.0_dp], &
                                               dtau, w0, g0, mode, err)
         call check_error(err)
-        call rad%op%custom_optical_properties([2.0_dp, 0.5_dp, -1.0_dp, -2.0_dp], &
-                                             dz, 1, tau, w, g, height)
+        P = 10._dp**[2.0_dp,0.5_dp,-1.0_dp,-2.0_dp]/1.e6_dp
+        call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,scale_height=height,err=err)
+        call check_error(err)
+        tau = rad%wrk_sol%tau_band(:,1)/weight
         expected = [1.0e-6_dp, 6.0e-7_dp, 2.0e-7_dp, 2.0e-7_dp]*dz
         if (mode == TAU_MODE_DLOG10P) expected = expected/(height*log(10.0_dp))
         if (any(abs(tau-expected) > 1.0e-12_dp)) error stop 'Custom extinction extrapolation is not constant'
-        if (any(abs(w-[0.8_dp, 0.5_dp, 0.2_dp, 0.2_dp]) > 1.0e-12_dp)) then
-          error stop 'Custom albedo extrapolation is not constant'
-        endif
-        if (any(abs(g-[0.6_dp, 0.2_dp, -0.2_dp, -0.2_dp]) > 1.0e-12_dp)) then
-          error stop 'Custom asymmetry extrapolation is not constant'
-        endif
+        ! Compare against the explicit endpoint-clamped profile.
+        flux = rad%f_total
+        call rad%set_custom_optical_properties([1._dp,2._dp],P*1.e6_dp, &
+            spread([1.e-6_dp,6.e-7_dp,2.e-7_dp,2.e-7_dp],2,2), &
+            spread([.8_dp,.5_dp,.2_dp,.2_dp],2,2),spread([.6_dp,.2_dp,-.2_dp,-.2_dp],2,2),mode,err)
+        call check_error(err)
+        call rad%radiate(T(1),T,P,densities,dz,pdensities,radii,scale_height=height,err=err)
+        call check_error(err)
+        if (maxval(abs(flux-rad%f_total)) > 1.e-8_dp) error stop 'Custom scattering extrapolation'
       enddo
 
       ! Switching back to per-cm mode must remove the scale-height requirement.
@@ -269,43 +417,29 @@ contains
     dtau = 0.01_dp
     w0 = 0.5_dp
     g0 = 0.3_dp
-    do mode = 1,2
-      c = AdiabatClimate(fixture_file('species.yaml'), fixture_file('settings_adiabat.yaml'), &
-                        fixture_file('sun.txt'), data_dir, double_radiative_grid=(mode == 2), err=err)
-      call check_error(err)
-      allocate(mix(3,c%sp%ng), expected(c%nz), tau(c%nz_r), w(c%nz_r), g(c%nz_r))
-      mix = 1.0_dp/c%sp%ng
-      call c%make_profile_dry(pressure, temperature, mix, err)
-      call check_error(err)
-      expected = 0.0_dp
-      do j = 1,c%sp%ng
-        expected = expected + c%f_i(:,j)*c%sp%g(j)%mass
-      enddo
-      expected = Rgas*c%T/(expected*c%gravity)
-      if (any(abs(c%scale_height/expected - 1.0_dp) > 1.0e-12_dp)) error stop 'Incorrect physical scale height'
-      call c%rad%set_custom_optical_properties([1.0_dp, 2.0_dp], [1.0e6_dp, 1.0_dp], &
-                                              dtau, w0, g0, tau_mode=TAU_MODE_DLOG10P, err=err)
-      call check_error(err)
-      ! Exercises TOA_fluxes forwarding of scale height and copying to the RT grid.
-      call c%TOA_fluxes_dry(pressure, temperature, mix, isr, olr, err)
-      call check_error(err)
-      if (mode == 1) then
-        if (any(c%scale_height_r /= c%scale_height)) error stop 'Incorrect single RT grid scale height'
-      else
-        do i = 1,c%nz
-          if (any(c%scale_height_r(2*i-1:2*i) /= c%scale_height(i))) error stop 'Incorrect doubled RT grid scale height'
-        enddo
-        if (any(c%scale_height_r(2*c%nz+1:) /= c%scale_height(c%nz))) error stop 'Incorrect ghost scale height'
-      endif
-      call c%rad%op%custom_optical_properties(log10(c%P_r), c%dz_r, 1, tau, w, g, c%scale_height_r)
-      if (mode == 2) then
-        do i = 1,c%nz
-          if (abs(sum(tau(2*i-1:2*i)) - 0.01_dp*c%dz(i)/(c%scale_height(i)*log(10.0_dp))) &
-              > 1.0e-12_dp) error stop 'Splitting a layer changed optical depth'
-        enddo
-      endif
-      deallocate(mix, expected, tau, w, g)
+    c = AdiabatClimate(fixture_file('species.yaml'), fixture_file('settings_adiabat.yaml'), &
+                      fixture_file('sun.txt'), data_dir, err=err)
+    call check_error(err)
+    allocate(mix(3,c%sp%ng), expected(c%nz), baseline(c%nz))
+    mix = 1.0_dp/c%sp%ng
+    call c%TOA_fluxes_dry(pressure, temperature, mix, isr, olr, err)
+    call check_error(err)
+    baseline = minval(c%rad%wrk_sol%tau_band,dim=2)
+    expected = 0.0_dp
+    do j = 1,c%sp%ng
+      expected = expected + c%f_i(:,j)*c%sp%g(j)%mass
     enddo
+    expected = Rgas*c%T/(expected*c%gravity)
+    if (any(abs(c%scale_height/expected - 1.0_dp) > 1.0e-12_dp)) error stop 'Incorrect physical scale height'
+    call c%rad%set_custom_optical_properties([1.0_dp, 2.0_dp], [1.0e6_dp, 1.0_dp], &
+                                            dtau, w0, g0, tau_mode=TAU_MODE_DLOG10P, err=err)
+    call check_error(err)
+    ! Exercises TOA_fluxes forwarding of scale height.
+    call c%TOA_fluxes_dry(pressure, temperature, mix, isr, olr, err)
+    call check_error(err)
+    expected = dtau(1,1)*c%dz/(c%scale_height*log(10._dp))
+    if (any(abs(minval(c%rad%wrk_sol%tau_band,dim=2)-baseline-expected) > 1.e-6_dp*expected)) &
+      error stop 'Custom opacity does not use the physical layer scale height'
   end subroutine
 
 end program

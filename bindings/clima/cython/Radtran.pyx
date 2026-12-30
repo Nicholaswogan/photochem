@@ -1,20 +1,17 @@
 cimport Radtran_pxd as rad_pxd
 
 cdef class Radtran:
-  """Non-owning view of an ``AdiabatClimate`` radiative-transfer model.
+  """View of an ``AdiabatClimate`` radiative-transfer model.
 
-  Obtain this object from ``AdiabatClimate.rad``; it cannot be initialized
-  independently. Keep the parent climate model alive while using this view.
+  Obtain this object from ``AdiabatClimate.rad``. The view retains its parent.
   Array-valued properties return copies, while ``ir``, ``sol``, ``wrk_ir``,
-  and ``wrk_sol`` return nested non-owning views.
+  and ``wrk_sol`` return nested views.
   """
   cdef rad_pxd.Radtran *_ptr
+  cdef object _owner
 
   def __init__(self):
-    pass
-  
-  def __dealloc__(self):
-    pass
+    raise TypeError("Obtain Radtran from AdiabatClimate.rad")
 
   def set_bolometric_flux(self, double flux):
     """Set bolometric stellar flux by adjusting ``photon_scale_factor``.
@@ -141,6 +138,19 @@ cdef class Radtran:
     """Remove custom optical properties installed by ``set_custom_optical_properties``."""
     rad_pxd.radtran_unset_custom_optical_properties(self._ptr)
     
+  property f_total:
+    """ndarray, shape (nz+1,): Net downward radiative flux (mW/m^2).
+
+    Includes both channels and any dayside enhancement. Interface pressures
+    are given by the parent climate model's P_edges.
+    """
+    def __get__(self):
+      cdef int dim1
+      rad_pxd.radtran_f_total_get_size(self._ptr, &dim1)
+      cdef ndarray arr = np.empty(dim1, np.double)
+      rad_pxd.radtran_f_total_get(self._ptr, &dim1, <double *>arr.data)
+      return arr
+
   property zenith_u:
     """ndarray, shape (n_zenith,): Writable cosines of solar zenith angles.
 
@@ -158,6 +168,7 @@ cdef class Radtran:
       rad_pxd.radtran_zenith_u_get_size(self._ptr, &dim1)
       if arr.shape[0] != dim1:
         raise ClimaException('zenith_u must have shape (number_of_zeniths,).')
+      arr = np.ascontiguousarray(arr)
       rad_pxd.radtran_zenith_u_set(self._ptr, &dim1, <double *>arr.data)
 
   property surface_albedo:
@@ -177,6 +188,7 @@ cdef class Radtran:
       rad_pxd.radtran_surface_albedo_get_size(self._ptr, &dim1)
       if arr.shape[0] != dim1:
         raise ClimaException('surface_albedo must match the solar wavelength grid.')
+      arr = np.ascontiguousarray(arr)
       rad_pxd.radtran_surface_albedo_set(self._ptr, &dim1, <double *>arr.data)
 
   property surface_emissivity:
@@ -196,6 +208,7 @@ cdef class Radtran:
       rad_pxd.radtran_surface_emissivity_get_size(self._ptr, &dim1)
       if arr.shape[0] != dim1:
         raise ClimaException('surface_emissivity must match the IR wavelength grid.')
+      arr = np.ascontiguousarray(arr)
       rad_pxd.radtran_surface_emissivity_set(self._ptr, &dim1, <double *>arr.data)
 
   property has_hard_surface:
@@ -229,30 +242,34 @@ cdef class Radtran:
       rad_pxd.radtran_ir_tau_min_set(self._ptr, &val)
 
   property ir:
-    """RTChannel: Non-owning view of longwave spectral-grid metadata."""
+    """RTChannel: View of longwave spectral-grid metadata."""
     def __get__(self):
-      var = RTChannel()
+      cdef RTChannel var = RTChannel.__new__(RTChannel)
+      var._owner = self
       rad_pxd.radtran_ir_get(self._ptr, &var._ptr)
       return var
 
   property sol:
-    """RTChannel: Non-owning view of shortwave spectral-grid metadata."""
+    """RTChannel: View of shortwave spectral-grid metadata."""
     def __get__(self):
-      var = RTChannel()
+      cdef RTChannel var = RTChannel.__new__(RTChannel)
+      var._owner = self
       rad_pxd.radtran_sol_get(self._ptr, &var._ptr)
       return var
 
   property wrk_ir:
-    """ClimaRadtranWrk: Non-owning view of current longwave results."""
+    """ClimaRadtranWrk: View of current longwave results."""
     def __get__(self):
-      var = ClimaRadtranWrk()
+      cdef ClimaRadtranWrk var = ClimaRadtranWrk.__new__(ClimaRadtranWrk)
+      var._owner = self
       rad_pxd.radtran_wrk_ir_get(self._ptr, &var._ptr)
       return var
 
   property wrk_sol:
-    """ClimaRadtranWrk: Non-owning view of current shortwave results."""
+    """ClimaRadtranWrk: View of current shortwave results."""
     def __get__(self):
-      var = ClimaRadtranWrk()
+      cdef ClimaRadtranWrk var = ClimaRadtranWrk.__new__(ClimaRadtranWrk)
+      var._owner = self
       rad_pxd.radtran_wrk_sol_get(self._ptr, &var._ptr)
       return var
   

@@ -19,7 +19,6 @@ program test
                      fixture_file('settings_adiabat.yaml'), &
                      fixture_file('sun.txt'), &
                      data_dir, &
-                     double_radiative_grid=.false., &
                      err=err)
   if (allocated(err)) then
     print*,err
@@ -302,9 +301,8 @@ contains
       if (any(abs(c%scale_height/expected - 1.0_dp) > 1.0e-12_dp)) then
         error stop 'Scale height is inconsistent with the final RCE atmosphere'
       endif
-      if (any(abs(c%scale_height_r(1:2*c%nz:2)/expected - 1.0_dp) > 1.0e-12_dp)) then
-        error stop 'RT scale height is inconsistent with the final RCE atmosphere'
-      endif
+      if (size(c%rad%f_total) /= c%nz+1) error stop 'Expected one flux per interface'
+      if (c%P_edges(1) /= c%P_surf .or. c%P_edges(c%nz+1) /= c%P_top) error stop 'Incorrect boundary pressures'
     end block
 
   end subroutine

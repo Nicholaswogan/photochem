@@ -1,43 +1,43 @@
 
-submodule(clima_radtran_types) clima_radtran_types_create
+submodule(legacy_radtran_types) legacy_radtran_types_create
   use fortran_yaml_c_types, only : type_node, type_dictionary, type_list, type_error, &
                          type_list_item, type_scalar, type_key_value_pair
   implicit none
 
 contains
-  
+
   module subroutine read_stellar_flux(star_file, nw, wavl, photon_flux, err)
     use futils, only: inter2, addpnt
     use clima_const, only: c_light, plank
-    
+
     character(len=*), intent(in) :: star_file
     integer, intent(in) :: nw
     real(dp), intent(in) :: wavl(nw+1)
     real(dp), intent(out) :: photon_flux(nw)
     character(:), allocatable, intent(out) :: err
-    
+
     real(dp), allocatable :: file_wav(:), file_flux(:)
     real(dp) :: flux(nw)
     real(dp) :: dum1, dum2, wavl_av
     integer :: io, i, n, ierr
     real(dp), parameter :: rdelta = 1.0e-4_dp
-    
+
     open(1,file=star_file,status='old',iostat=io)
     if (io /= 0) then
       err = "The input file "//star_file//' does not exist.'
       return
     endif
-    
+
     ! count lines
-    n = -1 
+    n = -1
     read(1,*)
     do while (io == 0)
       read(1,*,iostat=io) dum1, dum2
       n = n + 1
     enddo
-    
+
     allocate(file_wav(n+4), file_flux(n+4))
-    
+
     ! read data
     rewind(1)
     read(1,*)
@@ -49,9 +49,9 @@ contains
       endif
     enddo
     close(1)
-    
+
     i = n
-    ! interpolate 
+    ! interpolate
     call addpnt(file_wav, file_flux, n+4, i, file_wav(1)*(1.0_dp-rdelta), 0.0_dp, ierr)
     call addpnt(file_wav, file_flux, n+4, i, 0.0_dp, 0.0_dp, ierr)
     call addpnt(file_wav, file_flux, n+4, i, file_wav(i)*(1.0_dp+rdelta), 0.0_dp,ierr)
@@ -76,17 +76,17 @@ contains
     enddo
 
   end subroutine
-  
+
   module function create_OpacityBinWork(op, nz) result(wrk)
 
     type(OpticalProperties), target, intent(in) :: op
     integer, intent(in) :: nz
     type(OpacityBinWork) :: wrk
-    
+
     type(Ksettings), pointer :: kset
-    
+
     integer :: i
-    
+
     allocate(wrk%ks(op%nk))
     do i = 1,op%nk
       allocate(wrk%ks(i)%k(nz,op%k(i)%ngauss))
@@ -109,7 +109,7 @@ contains
     allocate(wrk%tau(nz))
     allocate(wrk%w0(nz))
     allocate(wrk%gt(nz))
-    
+
     ! if there are k-distributions
     ! then we need to allocate some work arrays
     kset => op%kset
@@ -129,9 +129,9 @@ contains
         allocate(wrk%ind_major(nz))
       endif
     endif
-    
-  end function  
-  
+
+  end function
+
   module function create_OpticalPropertiesWork(op, nz) result(opw)
     type(OpticalProperties), target, intent(in) :: op
     integer, intent(in) :: nz
@@ -187,7 +187,7 @@ contains
       rw%rbw(i) = RadiateBinWork(nz)
     enddo
   end function
-  
+
   function create_Ksettings(k, sop) result(kset)
     use clima_types, only: SettingsOpacity
     use clima_eqns, only: weights_to_bins
@@ -199,7 +199,7 @@ contains
     integer :: i, j
 
     kset%k_method_name = sop%k_method
-    
+
     ! Number of gauss bins should always be valid, even for methods
     ! that are currently unimplemented, so downstream allocations remain safe.
     kset%nbin = size(k%weights)
@@ -214,13 +214,13 @@ contains
       kset%wbin_e = k%weight_e
       do i = 1,kset%nbin
         do j = 1,kset%nbin
-          kset%wxy(j + (i-1)*kset%nbin) = kset%wbin(i)*kset%wbin(j)        
+          kset%wxy(j + (i-1)*kset%nbin) = kset%wbin(i)*kset%wbin(j)
         enddo
       enddo
     elseif (sop%k_method == "AdaptiveEquivalentExtinction") then
       kset%k_method = k_AdaptiveEquivalentExtinction
     endif
-    
+
   end function
 
   module function create_RTChannel(datadir, channel_type, wavelength_bins_file, op, err) result(rtc)
@@ -268,7 +268,7 @@ contains
     rtc%ind_end = ind2 - 1
 
   end function
-  
+
   module function create_OpticalProperties(datadir, species_names, &
                                            particle_names, sop, err) result(op)
     use fortran_yaml_c, only: YamlFile
@@ -280,9 +280,9 @@ contains
     character(*), intent(in) :: particle_names(:)
     type(SettingsOpacity), intent(in) :: sop
     character(:), allocatable, intent(out) :: err
-    
+
     type(OpticalProperties) :: op
-    
+
     character(:), allocatable :: filename
     integer :: i, j, ind1, ind2
     type(type_dictionary), pointer :: root_dict
@@ -306,7 +306,7 @@ contains
 
       if (tmp_bool) then
 
-        ! Look to see if the files / data exist 
+        ! Look to see if the files / data exist
         j = 0
         do i = 1,size(species_names)
           filename = datadir//"/kdistributions/"//trim(species_names(i))//".h5"
@@ -340,9 +340,9 @@ contains
         allocate(tmp_str_list(op%nk))
         tmp_str_list = sop%k_distributions
       endif
-      
+
       allocate(op%k(op%nk))
-      
+
       do i = 1,op%nk
         filename = datadir//"/kdistributions/"//trim(tmp_str_list(i))//".h5"
         ind1 = findloc(species_names, trim(tmp_str_list(i)), 1)
@@ -353,7 +353,7 @@ contains
         endif
         op%k(i) = create_Ktable(filename, ind1, wavl_save, err)
         if (allocated(err)) return
-        
+
         if (i == 1) then
           op%wavl = wavl_save
           op%nw = size(op%wavl) - 1
@@ -372,7 +372,7 @@ contains
           endif
         endif
       enddo
-      
+
 
       ! we must check that all k-coeff have the same
       ! number k-bins and the same weights
@@ -387,7 +387,7 @@ contains
           return
         endif
       enddo
-      
+
     else
       op%nk = 0
     endif
@@ -399,7 +399,7 @@ contains
 
     ! k distributions settings
     op%kset = create_Ksettings(op%k(1), sop)
-    
+
     !!!!!!!!!!!
     !!! CIA !!!
     !!!!!!!!!!!
@@ -465,12 +465,12 @@ contains
         filename = datadir//"/CIA/"//trim(cia_list(i))//".h5"
         op%cia(i) = create_CIAXsection(filename, [ind1, ind2], op%wavl, err)
         if (allocated(err)) return
-        
+
       enddo
     else
       op%ncia = 0
     endif
-    
+
     !!!!!!!!!!!!!!!!
     !!! Rayleigh !!!
     !!!!!!!!!!!!!!!!
@@ -520,7 +520,7 @@ contains
         allocate(tmp_str_list(op%nray))
         tmp_str_list = sop%rayleigh
       endif
-      allocate(op%ray(op%nray)) 
+      allocate(op%ray(op%nray))
 
       do i = 1,op%nray
         ind1 = findloc(species_names, trim(tmp_str_list(i)), 1)
@@ -533,18 +533,18 @@ contains
                     trim(tmp_str_list(i)), ind1, op%wavl, err)
         if (allocated(err)) return
       enddo
-      
+
       call file%finalize()
     endblock; else
       op%nray = 0
     endif
-    
+
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!
     !!! Photolysis Xsections !!!
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!
     tmp_bool = .false.
     if (allocated(sop%photolysis_bool)) tmp_bool = sop%photolysis_bool
-    
+
     if (allocated(sop%photolysis_xs) .or. tmp_bool) then
 
       if (tmp_bool) then
@@ -555,7 +555,7 @@ contains
           inquire(file=filename, exist=file_exists)
           if (file_exists) j = j + 1
         enddo
-        
+
         if (allocated(tmp_str_list)) deallocate(tmp_str_list)
         op%npxs = j
         allocate(tmp_str_list(op%npxs))
@@ -576,7 +576,7 @@ contains
         tmp_str_list = sop%photolysis_xs
       endif
 
-      allocate(op%pxs(op%npxs)) 
+      allocate(op%pxs(op%npxs))
 
       do i = 1,op%npxs
         ind1 = findloc(species_names, trim(tmp_str_list(i)), 1)
@@ -609,16 +609,16 @@ contains
                 '"particle-xs" is not in the list of particles.'
           return
         endif
-        
+
         filename = datadir//"/aerosol_xsections/"//sop%particle_xs(i)%dat//"/mie_"//sop%particle_xs(i)%dat//'.h5'
         op%part(i) = create_ParticleXsection(filename, ind1, sop%particle_xs(i)%dat, op%wavl, err)
         if (allocated(err)) return
-        
+
       enddo
     else
       op%npart = 0
     endif
-    
+
     !!!!!!!!!!!!!!!!!
     !!! Continuum !!!
     !!!!!!!!!!!!!!!!!
@@ -641,21 +641,21 @@ contains
       op%cont = create_WaterContinuum(sop%water_continuum, filename, species_names, op%wavl, err)
       if (allocated(err)) return
     endif
-    
+
   end function
-  
+
   subroutine read_wavl(filename, channel_type, wavl, err)
     use h5fortran
-    
+
     character(*), intent(in) :: filename
     integer, intent(in) :: channel_type
     real(dp), allocatable, intent(out) :: wavl(:)
     character(:), allocatable :: err
-    
+
     type(hdf5_file) :: h
     integer(HSIZE_T), allocatable :: dims(:)
     character(:), allocatable :: channel_type_str
-    
+
     if (channel_type == SolarChannel) then
       channel_type_str = "sol_wavl"
     elseif (channel_type == IRChannel) then
@@ -664,14 +664,14 @@ contains
       err = 'read_wavl received an invalid channel_type'
       return
     endif
-    
+
     if (.not. is_hdf5(filename)) then
       err = 'Failed to read "'//filename//'".'
       return
     endif
-    
+
     call h%open(filename,'r')
-    
+
     call check_h5_dataset(h, channel_type_str, 1, H5T_FLOAT_F, filename//"/"//channel_type_str, err)
     if (allocated(err)) then
       call h%close()
@@ -683,7 +683,7 @@ contains
     wavl = wavl*1.0e3_dp ! convert to nm
 
     call h%close()
-    
+
   end subroutine
 
   subroutine parse_cia_pair(pair_str, species_names, ind1, ind2, err)
@@ -752,12 +752,12 @@ contains
 
     part%p_ind = p_ind
     part%dat_name = trim(dat_name)
-    
+
     if (.not.is_hdf5(filename)) then
       err = "Was unable to open mie data file "//trim(filename)
       return
     endif
-    
+
     block
     type(hdf5_file_closer) :: h_closer
 
@@ -864,18 +864,18 @@ contains
     enddo
 
   end function
-  
+
   function create_WaterContinuum(model, filename, species_names, wavl, err) result(cont)
     use clima_const, only: log10tiny
     use h5fortran
     use futils, only: addpnt, inter2
-    
+
     character(*), intent(in) :: model
     character(*), intent(in) :: filename
     character(*), intent(in) :: species_names(:)
     real(dp), intent(in) :: wavl(:)
     character(:), allocatable, intent(out) :: err
-    
+
     type(WaterContinuum) :: cont
     integer(HSIZE_T), allocatable :: dims(:)
     real(dp), allocatable :: wav_f(:), wav_f_save(:), tmp_xs(:,:)
@@ -883,11 +883,11 @@ contains
     real(dp), allocatable :: log10_xs_foreign(:,:)
     integer :: i, k, kk, ierr, ind
     real(dp), parameter :: rdelta = 1.0e-4_dp
-    
+
     type(hdf5_file) :: h
 
     cont%model = trim(model)
-    
+
     ! Look for H2O
     ind = findloc(species_names,"H2O",1)
     if (ind == 0) then
@@ -899,16 +899,16 @@ contains
             ' opacity'
       return
     endif
-    
+
     cont%LH2O = ind
 
     if (.not. is_hdf5(filename)) then
       err = 'Continuum "'//model//'" is not avaliable.'
       return
     endif
-    
+
     call h%open(filename,'r')
-    
+
     call check_h5_dataset(h, "wavelengths", 1, H5T_FLOAT_F, filename, err)
     if (allocated(err)) then
       call h%close()
@@ -920,7 +920,7 @@ contains
     call h%read("wavelengths", wav_f(1:dims(1)))
     wav_f = wav_f*1.0e3_dp ! convert from um to nm
     wav_f_save = wav_f
-    
+
     call check_h5_dataset(h, "T", 1, H5T_FLOAT_F, filename, err)
     if (allocated(err)) then
       call h%close()
@@ -930,7 +930,7 @@ contains
     cont%ntemp = dims(1)
     allocate(cont%temp(cont%ntemp))
     call h%read("T", cont%temp)
-    
+
     !!!!!!!!!!!
     !!! H2O !!!
     !!!!!!!!!!!
@@ -948,9 +948,9 @@ contains
     allocate(log10_xs_H2O(dims(1), dims(2)+4))
     log10_xs_H2O = 0.0_dp
     call h%read("log10xs_H2O", log10_xs_H2O(:,1:dims(2)))
-    
+
     allocate(tmp_xs(cont%ntemp,size(wavl)))
-    
+
     kk = dims(2) + 4
     do i = 1,cont%ntemp
       k = dims(2)
@@ -970,10 +970,10 @@ contains
         call h%close()
         return
       endif
-      
+
       wav_f = wav_f_save
     enddo
-    
+
     allocate(cont%log10_xs_H2O(size(wavl) - 1))
     do i = 1,size(wavl)-1
       call cont%log10_xs_H2O(i)%initialize(cont%temp, tmp_xs(:,i), ierr)
@@ -984,7 +984,7 @@ contains
       endif
     enddo
     deallocate(tmp_xs)
-    
+
     !!!!!!!!!!!!!!!
     !!! foreign !!!
     !!!!!!!!!!!!!!!
@@ -1002,9 +1002,9 @@ contains
     allocate(log10_xs_foreign(dims(1), dims(2)+4))
     log10_xs_foreign = 0.0_dp
     call h%read("log10xs_foreign", log10_xs_foreign(:,1:dims(2)))
-    
+
     allocate(tmp_xs(cont%ntemp,size(wavl)))
-    
+
     kk = dims(2) + 4
     do i = 1,cont%ntemp
       k = dims(2)
@@ -1024,10 +1024,10 @@ contains
         call h%close()
         return
       endif
-      
+
       wav_f = wav_f_save
     enddo
-    
+
     allocate(cont%log10_xs_foreign(size(wavl) - 1))
     do i = 1,size(wavl)-1
       call cont%log10_xs_foreign(i)%initialize(cont%temp, tmp_xs(:,i), ierr)
@@ -1037,14 +1037,14 @@ contains
         return
       endif
     enddo
-    
+
     cont%T_min = minval(cont%temp)
     cont%T_max = maxval(cont%temp)
-    
+
     call h%close()
-    
+
   end function
-  
+
   function create_RayleighXsection(filename, dict, sp, sp_ind, wavl, err) result(xs)
     use clima_eqns, only: rayleigh_vardavas
     character(*), intent(in) :: filename
@@ -1053,53 +1053,53 @@ contains
     integer, intent(in) :: sp_ind
     real(dp), intent(in) :: wavl(:)
     character(:), allocatable, intent(out) :: err
-    
+
     type(Xsection) :: xs
-    
+
     integer :: i
     type(type_dictionary), pointer :: tmp1, tmp2
     type (type_error), allocatable :: io_err
     real(dp) :: Delta, A, B
-    
+
     xs%xs_type = RayleighXsection
     allocate(xs%sp_ind(1))
     xs%sp_ind(1) = sp_ind
     xs%dim = 0
-    
+
     tmp1 => dict%get_dictionary(sp, required=.true., error = io_err)
     if (allocated(io_err)) then; err = trim(filename)//trim(io_err%message); return; endif
-      
+
     tmp2 => tmp1%get_dictionary("data", required=.true., error = io_err)
     if (allocated(io_err)) then; err = trim(filename)//trim(io_err%message); return; endif
-    
+
     Delta = tmp2%get_real("Delta",error = io_err)
     if (allocated(io_err)) then; err = trim(filename)//trim(io_err%message); return; endif
     A = tmp2%get_real("A",error = io_err)
     if (allocated(io_err)) then; err = trim(filename)//trim(io_err%message); return; endif
     B = tmp2%get_real("B",error = io_err)
     if (allocated(io_err)) then; err = trim(filename)//trim(io_err%message); return; endif
-    
+
     ! compute xsection for all lamda
     allocate(xs%xs_0d(size(wavl)-1))
     do i = 1,size(wavl)-1
       xs%xs_0d(i) = rayleigh_vardavas(A, B, Delta, wavl(i))
     enddo
-  
+
   end function
-  
+
   function create_CIAXsection(filename, sp_inds, wavl, err) result(xs)
     character(*), intent(in) :: filename
     integer, intent(in) :: sp_inds(:)
     real(dp), intent(in) :: wavl(:)
     character(:), allocatable, intent(out) :: err
-    
+
     type(Xsection) :: xs
-    
+
     xs%xs_type = CIAXsection
     allocate(xs%sp_ind(2))
     xs%sp_ind = sp_inds
     call read_h5_Xsection(filename, wavl, xs, err)
-  
+
   end function
 
   subroutine read_h5_Xsection(filename, wavl, xs, err)
@@ -1110,7 +1110,7 @@ contains
     real(dp), intent(in) :: wavl(:)
     type(Xsection), intent(inout) :: xs
     character(:), allocatable, intent(out) :: err
-    
+
     type(hdf5_file) :: h
     integer(HSIZE_T), allocatable :: dims(:)
     real(dp), allocatable :: wav_f(:), wav_f_save(:), tmp_xs(:,:)
@@ -1119,28 +1119,28 @@ contains
     ! real(dp), allocatable :: log10_xs_2d(:,:,:)
     integer :: i, k, kk, ierr
     real(dp), parameter :: rdelta = 1.0e-4_dp
-    
+
     if (.not. is_hdf5(filename)) then
       err = 'Failed to read "'//filename//'".'
       return
     endif
-    
+
     call h%open(filename,'r')
-    
+
     if (.not. h%exists('log10xs')) then
       call h%close()
       err = filename//': dataset "log10xs" does not exist'
       return
     endif
-    
+
     xs%dim = h%ndims('log10xs') - 1
-    
+
     if (.not. any(xs%dim == [0, 1])) then
       call h%close()
       err = "Issue reading "//filename
       return
     endif
-    
+
     if (xs%dim == 0 .or. xs%dim == 1) then
       call check_h5_dataset(h, "wavelengths", 1, H5T_FLOAT_F, filename, err)
       if (allocated(err)) then
@@ -1154,7 +1154,7 @@ contains
       wav_f = wav_f*1.0e3_dp ! convert from um to nm
       wav_f_save = wav_f
     endif
-    
+
     if (xs%dim == 1) then
       call check_h5_dataset(h, "T", 1, H5T_FLOAT_F, filename, err)
       if (allocated(err)) then
@@ -1167,7 +1167,7 @@ contains
       allocate(xs%temp(xs%ntemp))
       call h%read("T", xs%temp)
     endif
-    
+
     ! read in data and interpolate to grid
     if (xs%dim == 0) then
       call check_h5_dataset(h, "log10xs", 1, H5T_FLOAT_F, filename, err)
@@ -1178,7 +1178,7 @@ contains
       call h%shape("log10xs", dims)
       allocate(log10_xs_0d(dims(1)+4))
       call h%read("log10xs", log10_xs_0d(1:dims(1)))
-      
+
       kk = dims(1) + 4
       k = dims(1)
       call addpnt(wav_f, log10_xs_0d, kk, k, wav_f(1)*(1.0_dp-rdelta), log10tiny,ierr)
@@ -1199,7 +1199,7 @@ contains
         return
       endif
       xs%xs_0d = 10.0_dp**xs%xs_0d
-      
+
     elseif (xs%dim == 1) then
       call check_h5_dataset(h, "log10xs", 2, H5T_FLOAT_F, filename, err)
       if (allocated(err)) then
@@ -1215,9 +1215,9 @@ contains
       allocate(log10_xs_1d(dims(1), dims(2)+4))
       log10_xs_1d = 0.0_dp
       call h%read("log10xs", log10_xs_1d(:,1:dims(2)))
-      
+
       allocate(tmp_xs(xs%ntemp,size(wavl)))
-      
+
       kk = dims(2) + 4
       do i = 1,xs%ntemp
         k = dims(2)
@@ -1237,10 +1237,10 @@ contains
           call h%close()
           return
         endif
-        
+
         wav_f = wav_f_save
       enddo
-      
+
       allocate(xs%log10_xs_1d(size(wavl) - 1))
       do i = 1,size(wavl)-1
         call xs%log10_xs_1d(i)%initialize(xs%temp, tmp_xs(:,i), ierr)
@@ -1250,30 +1250,30 @@ contains
           return
         endif
       enddo
-      
+
       allocate(xs%T_min)
       allocate(xs%T_max)
       xs%T_min = minval(xs%temp)
       xs%T_max = maxval(xs%temp)
-    
+
     endif
 
     call h%close()
 
   end subroutine
-  
+
   function create_Ktable(filename, sp_ind, wavl, err) result(k)
     use h5fortran
     use futils, only: is_close
     use clima_eqns, only: weights_to_bins
-    
+
     character(*), intent(in) :: filename
     integer, intent(in) :: sp_ind
     real(dp), allocatable, intent(out) :: wavl(:)
     character(:), allocatable, intent(out) :: err
-    
+
     type(Ktable) :: k
-    
+
     type(hdf5_file) :: h
     integer(HSIZE_T), allocatable :: dims(:)
     real(dp), allocatable :: wavl_f(:)
@@ -1285,9 +1285,9 @@ contains
       err = 'Failed to read "'//filename//'".'
       return
     endif
-    
+
     call h%open(filename,'r')
-    
+
     ! weights
     call check_h5_dataset(h, "weights", 1, H5T_FLOAT_F, filename, err)
     if (allocated(err)) then
@@ -1298,11 +1298,11 @@ contains
     k%ngauss = dims(1)
     allocate(k%weights(dims(1)))
     call h%read("weights", k%weights)
-    
+
     ! weight edges
     allocate(k%weight_e(k%ngauss+1))
     call weights_to_bins(k%weights, k%weight_e)
-    
+
     ! Pressure
     call check_h5_dataset(h, "log10P", 1, H5T_FLOAT_F, filename, err)
     if (allocated(err)) then
@@ -1313,7 +1313,7 @@ contains
     k%npress = dims(1)
     allocate(k%log10P(dims(1)))
     call h%read("log10P", k%log10P)
-    
+
     ! Temperature
     call check_h5_dataset(h, "T", 1, H5T_FLOAT_F, filename, err)
     if (allocated(err)) then
@@ -1324,8 +1324,8 @@ contains
     k%ntemp = dims(1)
     allocate(k%temp(dims(1)))
     call h%read("T", k%temp)
-    
-    ! check to make sure that the wavelengths match 
+
+    ! check to make sure that the wavelengths match
     ! our used wavlengths
     call check_h5_dataset(h, "wavelengths", 1, H5T_FLOAT_F, filename, err)
     if (allocated(err)) then
@@ -1366,42 +1366,42 @@ contains
         endif
       enddo
     enddo
-    
+
     k%sp_ind = sp_ind
-    
+
     k%log10P_min = minval(k%log10P)
     k%log10P_max = maxval(k%log10P)
-    
+
     k%T_min = minval(k%temp)
     k%T_max = maxval(k%temp)
-    
+
   end function
-  
+
   subroutine check_h5_dataset(h, dataset, ndims, dtype, prefix, err)
     use h5fortran, only: hdf5_file
-    
+
     type(hdf5_file), intent(in) :: h
     character(*), intent(in) :: dataset
     integer, intent(in) :: ndims
     integer, intent(in) :: dtype
     character(*), intent(in) :: prefix
     character(:), allocatable, intent(out) :: err
-    
+
     if (.not. h%exists(dataset)) then
       err = prefix//': dataset "'//dataset//'" does not exist'
       return
     endif
-    
+
     if (h%ndims(dataset) /= ndims) then
       err = prefix//': dataset "'//dataset//'" has wrong number of dimensions'
       return
     endif
-    
+
     if (h%class(dataset) /= dtype) then
       err = prefix//': dataset "'//dataset//'" has the wrong type'
       return
     endif
-    
+
   end subroutine
 
   function create_PhotolysisXsection(xsfilename, sp, sp_ind, wavl, err) result(xs)
@@ -1416,7 +1416,7 @@ contains
     character(:), allocatable, intent(out) :: err
 
     type(Xsection) :: xs
-    
+
     type(hdf5_file), target :: h
     integer(HSIZE_T), allocatable :: dims(:)
     real(dp), allocatable :: wv_tmp(:), xs_tmp(:)
@@ -1464,7 +1464,7 @@ contains
     xs%xs_0d = 10.0_dp**xs%xs_0d
 
     end block
-    
+
   end function
-  
+
 end submodule

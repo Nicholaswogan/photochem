@@ -31,3 +31,5 @@ foreach(CLIMA_TEST ${CLIMA_TESTS})
     ${CMAKE_Fortran_MODULE_DIRECTORY}
   )
 endforeach()
+
+add_subdirectory(radiation_legacy)

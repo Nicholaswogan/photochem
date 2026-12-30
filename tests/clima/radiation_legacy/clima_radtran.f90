@@ -1,21 +1,21 @@
-module clima_radtran
+module legacy_radtran
   use clima_const, only: dp, s_str_len
-  use clima_radtran_types, only: OpticalProperties, OpticalPropertiesWork, OpticalPropertiesResult
-  use clima_radtran_types, only: RTChannel, RadiateWork, TAU_MODE_DZ, TAU_MODE_DLOG10P
+  use legacy_radtran_types, only: OpticalProperties, OpticalPropertiesWork, OpticalPropertiesResult
+  use legacy_radtran_types, only: RTChannel, RadiateWork, TAU_MODE_DZ, TAU_MODE_DLOG10P
   implicit none
   private
 
   public :: ClimaRadtranWrk ! Work type that holds results
   public :: Radtran ! IR and solar radiative transfer
   public :: TAU_MODE_DZ, TAU_MODE_DLOG10P
-  
+
   !> Radiative-transfer results for one spectral channel.
   !!
   !! Vertical index 1 is the lower boundary and index `nz+1` is the
   !! top-of-atmosphere boundary. Spectral indices follow the corresponding
   !! `RTChannel` bins.
   type :: ClimaRadtranWrk
-    
+
     !> Upward and downward spectral flux densities at layer boundaries, shape
     !! `(nz+1,nw)` (mW/m^2/Hz).
     real(dp), allocatable :: fup_a(:,:), fdn_a(:,:)
@@ -27,9 +27,9 @@ module clima_radtran
     real(dp), allocatable :: amean(:,:)
     !> Band optical thickness, shape `(nz,nw)` (dimensionless).
     real(dp), allocatable :: tau_band(:,:)
-    
+
   end type
-  
+
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !!! IR and Solar Radiative Transfer !!!
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -45,10 +45,10 @@ module clima_radtran
 
     integer :: np
     character(s_str_len), allocatable :: particle_names(:)
-  
+
     ! number of layers
     integer :: nz
-  
+
     !!! Optical properties !!!
     type(OpticalProperties) :: op
     type(OpticalPropertiesWork) :: opw
@@ -57,14 +57,14 @@ module clima_radtran
     type(RTChannel) :: ir
     type(RTChannel) :: sol
     type(RadiateWork) :: rw
-    
+
     real(dp) :: diurnal_fac = 0.5_dp
     real(dp), allocatable :: zenith_u(:) !! Cosines of the solar zenith angles.
     real(dp), allocatable :: zenith_weights(:)
     !> Surface albedo in each solar spectral bin, shape `(sol%nw)`.
-    real(dp), allocatable :: surface_albedo(:) 
+    real(dp), allocatable :: surface_albedo(:)
     !> Surface emissivity in each longwave spectral bin, shape `(ir%nw)`.
-    real(dp), allocatable :: surface_emissivity(:) 
+    real(dp), allocatable :: surface_emissivity(:)
     !> If true, use a hard-surface lower thermal boundary; if false, use
     !> a gas-giant style no-hard-surface diffusion boundary.
     logical :: has_hard_surface = .true.
@@ -75,12 +75,12 @@ module clima_radtran
     !! before multiplication by `photon_scale_factor`.
     real(dp), allocatable :: photons_sol(:)
     !> Dimensionless multiplier applied to `photons_sol`.
-    real(dp) :: photon_scale_factor = 1.0_dp 
-  
+    real(dp) :: photon_scale_factor = 1.0_dp
+
     type(ClimaRadtranWrk) :: wrk_ir
     type(ClimaRadtranWrk) :: wrk_sol
     real(dp), allocatable :: f_total(:)
-    
+
   contains
     procedure :: radiate => Radtran_radiate
     procedure :: TOA_fluxes => Radtran_TOA_fluxes
@@ -98,7 +98,7 @@ module clima_radtran
     module procedure :: create_Radtran_1
     module procedure :: create_Radtran_2
   end interface
-  
+
 contains
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -111,7 +111,7 @@ contains
   !! data, and invalid dimensions are reported through `err`.
   function create_Radtran_1(settings_f, star_f, num_zenith_angles, surface_albedo, nz, datadir, err) result(rad)
     use clima_types, only: ClimaSettings
-    
+
     character(*), intent(in) :: settings_f
     character(*), intent(in) :: star_f
     integer, intent(in) :: num_zenith_angles
@@ -119,35 +119,35 @@ contains
     integer, intent(in) :: nz
     character(*), intent(in) :: datadir
     character(:), allocatable, intent(out) :: err
-    
+
     type(Radtran) :: rad
-    
+
     type(ClimaSettings) :: s
-    
+
     s = ClimaSettings(settings_f, err)
     if (allocated(err)) return
-    
+
     if (.not. allocated(s%gases)) then
       err = '"'//settings_f//'/optical-properties/gases" does not exist'
       return
     endif
 
     if (.not. allocated(s%particles)) allocate(s%particles(0))
-    
+
     rad = create_Radtran_2(s%gases, s%particles, s, star_f, num_zenith_angles, surface_albedo, nz, datadir, err)
     if (allocated(err)) return
-    
+
   end function
-  
+
   !> Construct a radiative-transfer model from parsed settings and explicit
   !! gas and particle names.
   function create_Radtran_2(species_names, particle_names, s, star_f, &
                             num_zenith_angles, surface_albedo, nz, datadir, err) result(rad)
-    use clima_radtran_types, only: SolarChannel, IRChannel, read_stellar_flux
+    use legacy_radtran_types, only: SolarChannel, IRChannel, read_stellar_flux
     use clima_types, only: ClimaSettings
     use clima_eqns, only: zenith_angles_and_weights
     use clima_const, only: pi
-    
+
     character(*), intent(in) :: species_names(:)
     character(*), intent(in) :: particle_names(:)
     type(ClimaSettings), intent(in) :: s
@@ -157,16 +157,16 @@ contains
     integer, intent(in) :: nz
     character(*), intent(in) :: datadir
     character(:), allocatable, intent(out) :: err
-    
+
     type(Radtran) :: rad
 
     real(dp) :: photon_scale_factor
-    
+
     if (nz < 1) then
       err = '"nz" cannot be less than 1.'
       return
     endif
-    
+
     rad%ng = size(species_names)
     rad%species_names = species_names
     rad%np = size(particle_names)
@@ -188,7 +188,7 @@ contains
     if (allocated(err)) return
     rad%opw = OpticalPropertiesWork(rad%op, rad%nz)
     rad%opr = OpticalPropertiesResult(rad%op, rad%nz)
-    
+
     rad%ir = RTChannel(datadir, IRChannel, s%wavelength_bins_file, rad%op, err)
     if (allocated(err)) return
     rad%sol = RTChannel(datadir, SolarChannel, s%wavelength_bins_file, rad%op, err)
@@ -243,7 +243,7 @@ contains
   !! `compute_solar` false leaves the current shortwave result unchanged.
   subroutine Radtran_radiate(self, T_surface, T, P, densities, dz, pdensities, radii, &
                             compute_solar, compute_opacity, scale_height, err)
-    use clima_radtran_radiate, only: radiate
+    use legacy_radtran_radiate, only: radiate
     class(Radtran), target, intent(inout) :: self
     real(dp), intent(in) :: T_surface !! Surface temperature (K).
     real(dp), intent(in) :: T(:) !! Layer temperature, shape `(nz)` (K).
@@ -263,10 +263,10 @@ contains
 
     type(ClimaRadtranWrk), pointer :: wrk_ir
     type(ClimaRadtranWrk), pointer :: wrk_sol
-    
+
     wrk_ir => self%wrk_ir
-    wrk_sol => self%wrk_sol                                    
-    
+    wrk_sol => self%wrk_sol
+
     call check_inputs(self%nz, self%ng, self%np, T, P, densities, dz, pdensities, radii, err)
     if (allocated(err)) return
 
@@ -285,7 +285,7 @@ contains
       if (allocated(err)) return
     endif
 
-    ! IR radiative transfer                                     
+    ! IR radiative transfer
     call radiate( &
       rtc=self%ir, &
       op=self%op, &
@@ -315,7 +315,7 @@ contains
       return
     endif
 
-    ! Solar radiative transfer                                    
+    ! Solar radiative transfer
     call radiate( &
       rtc=self%sol, &
       op=self%op, &
@@ -351,7 +351,7 @@ contains
   !! mW/m^2 and are positive in their named directions.
   subroutine Radtran_TOA_fluxes(self, T_surface, T, P, densities, dz, pdensities, radii, &
       compute_solar, compute_opacity, ISR, OLR, scale_height, err)
-    use clima_radtran_radiate, only: radiate
+    use legacy_radtran_radiate, only: radiate
     class(Radtran), target, intent(inout) :: self
     real(dp), intent(in) :: T_surface !! Surface temperature (K).
     real(dp), intent(in) :: T(:) !! Layer temperature, shape `(nz)` (K).
@@ -366,12 +366,12 @@ contains
     ! Required when recomputing custom opacity in TAU_MODE_DLOG10P mode.
     ! The conversion uses dtau*dz/(scale_height*ln(10)), evaluated at layer centers.
     real(dp), optional, intent(in) :: scale_height(:) !! Hydrostatic pressure scale height, shape `(nz)` (cm).
-      
+
     character(:), allocatable, intent(out) :: err
     call self%radiate(T_surface, T, P, densities, dz, pdensities, radii, &
                       compute_solar, compute_opacity, scale_height, err)
     if (allocated(err)) return
-    
+
     ISR = (self%wrk_sol%fdn_n(self%nz+1) - self%wrk_sol%fup_n(self%nz+1)) ! Incoming short wave
     OLR = - (self%wrk_ir%fdn_n(self%nz+1) - self%wrk_ir%fup_n(self%nz+1)) ! Outgoing long wave
 
@@ -425,7 +425,7 @@ contains
     character(:), allocatable :: line
 
     out = ''
-    
+
     line = ''
     line = line//'optical-properties:'
     out = out//line
@@ -475,7 +475,7 @@ contains
         return
       endif
     endif
-    
+
     call check_dimensions(nz, ng, T, P, densities, dz, err)
     if (allocated(err)) return
     if (present(radii)) then
@@ -502,15 +502,15 @@ contains
     endif
 
   end subroutine
-  
+
   subroutine check_dimensions(nz, ng, T, P, densities, dz, err)
     integer, intent(in) :: nz, ng
-    real(dp), intent(in) :: T(:) !! (nz) Temperature (K) 
+    real(dp), intent(in) :: T(:) !! (nz) Temperature (K)
     real(dp), intent(in) :: P(:) !! (nz) Pressure (bars)
     real(dp), intent(in) :: densities(:,:) !! Gas number densities, shape `(nz,ng)` (molecules/cm^3).
     real(dp), intent(in) :: dz(:) !! (nz) thickness of each layer (cm)
     character(:), allocatable, intent(out) :: err
-    
+
     if (size(T) /= nz) then
       err = '"T" has the wrong input dimension.'
       return
@@ -527,7 +527,7 @@ contains
       err = '"dz" has the wrong input dimension.'
       return
     endif
-    
+
   end subroutine
 
   !> Set pressure-dependent custom optical properties.
@@ -562,6 +562,5 @@ contains
     class(Radtran), intent(inout) :: self
     call self%op%unset_custom_optical_properties()
   end subroutine
-  
+
 end module
-  

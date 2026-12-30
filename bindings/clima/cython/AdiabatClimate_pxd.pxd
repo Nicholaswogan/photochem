@@ -16,8 +16,8 @@ cdef extern AdiabatClimate *allocate_adiabatclimate();
 cdef extern void deallocate_adiabatclimate(AdiabatClimate *ptr);
 
 # wrappers for functions
-cdef extern void adiabatclimate_create_wrapper(AdiabatClimate *ptr, char *species_file,
-                                                    char *settings_file, char *flux_file, char *data_dir, bool *double_radiative_grid, char *err);
+cdef extern void adiabatclimate_create(AdiabatClimate *ptr, char *species_file,
+                                      char *settings_file, char *flux_file, char *data_dir, char *err);
 
 cdef extern void adiabatclimate_make_profile_wrapper(AdiabatClimate *ptr, double *T_surf, int *ng, 
                                       double *P_i_surf, char *err)
@@ -209,6 +209,8 @@ cdef extern void adiabatclimate_p_trop_get(AdiabatClimate *ptr, double *val)
 
 cdef extern void adiabatclimate_p_get_size(AdiabatClimate *ptr, int *dim1)
 cdef extern void adiabatclimate_p_get(AdiabatClimate *ptr, int *dim1, double *arr)
+cdef extern void adiabatclimate_p_edges_get_size(AdiabatClimate *ptr, int *dim1)
+cdef extern void adiabatclimate_p_edges_get(AdiabatClimate *ptr, int *dim1, double *arr)
 
 cdef extern void adiabatclimate_t_surf_get(AdiabatClimate *ptr, double *val)
 

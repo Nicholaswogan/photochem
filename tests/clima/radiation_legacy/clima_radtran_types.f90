@@ -1,5 +1,5 @@
 
-module clima_radtran_types
+module legacy_radtran_types
   use iso_c_binding
   use clima_const, only: dp, s_str_len
   use linear_interpolation_module, only: linear_interp_1d, linear_interp_2d
@@ -17,13 +17,13 @@ module clima_radtran_types
   !!!!!!!!!!!!!!!!!!!!!!!!!!!
   !!! Optical Properties  !!!
   !!!!!!!!!!!!!!!!!!!!!!!!!!!
-  
+
   ! Two main different types: `Ktable` and `Xsection`.
   ! **`Ktable`** is a k-distribution table representative of line opacities.
   ! **`Xsection`** is a continuum opacity source There are 4 types (CIA, Rayleigh,
-  ! Photolysis, Absorption), and can be grids, which are interpolated over 
+  ! Photolysis, Absorption), and can be grids, which are interpolated over
   ! constant (no interpolation), or T or T and log10P.
-  
+
   type :: Ktable
     integer :: sp_ind
     integer :: ngauss
@@ -40,11 +40,11 @@ module clima_radtran_types
     real(dp) :: T_max
     type(linear_interp_2d), allocatable :: log10k(:,:) ! (ngauss, nwav)
   end type
-  
+
   enum, bind(c)
     enumerator :: CIAXsection, RayleighXsection, AbsorptionXsection, PhotolysisXsection
   end enum
-  
+
   type :: Xsection
     integer :: xs_type ! see enum above.
     integer :: dim ! 0, 1
@@ -54,8 +54,8 @@ module clima_radtran_types
     real(dp), allocatable :: temp(:) ! (ntemp) Kelvin
     real(dp), allocatable :: T_min
     real(dp), allocatable :: T_max
-    real(dp), allocatable :: xs_0d(:) ! (nw) 
-    type(linear_interp_1d), allocatable :: log10_xs_1d(:) ! (nw) 
+    real(dp), allocatable :: xs_0d(:) ! (nw)
+    type(linear_interp_1d), allocatable :: log10_xs_1d(:) ! (nw)
   end type
 
   type :: ParticleXsection
@@ -68,7 +68,7 @@ module clima_radtran_types
     type(linear_interp_1d), allocatable :: qext(:) ! (nw)
     type(linear_interp_1d), allocatable :: gt(:) ! (nw)
   end type
-  
+
   type :: WaterContinuum
     character(:), allocatable :: model
     integer :: LH2O ! index of H2O
@@ -76,15 +76,15 @@ module clima_radtran_types
     real(dp), allocatable :: temp(:) ! (ntemp) Kelvin
     real(dp) :: T_min
     real(dp) :: T_max
-    type(linear_interp_1d), allocatable :: log10_xs_H2O(:) ! (nw) 
-    type(linear_interp_1d), allocatable :: log10_xs_foreign(:) ! (nw) 
+    type(linear_interp_1d), allocatable :: log10_xs_H2O(:) ! (nw)
+    type(linear_interp_1d), allocatable :: log10_xs_foreign(:) ! (nw)
   end type
-  
-  ! integer :: k_method 
+
+  ! integer :: k_method
   enum, bind(c)
     enumerator :: k_RandomOverlapResortRebin, k_AdaptiveEquivalentExtinction
   end enum
-  
+
   type :: Ksettings
     ! approach to combining k-distributions
     character(:), allocatable :: k_method_name ! name
@@ -96,7 +96,7 @@ module clima_radtran_types
     real(dp), allocatable :: wbin(:) ! (nbin)
     real(dp), allocatable :: wbin_e(:) ! (nbin+1)
   end type
-  
+
   type :: OpticalProperties
     integer :: nw
     real(dp), allocatable :: wavl(:)
@@ -105,7 +105,7 @@ module clima_radtran_types
     ! Copy of species and particle names
     character(s_str_len), allocatable :: species_names(:)
     character(s_str_len), allocatable :: particle_names(:)
-    
+
     ! K-distributions (e.g. H2O)
     integer :: nk
     type(Ksettings) :: kset
@@ -126,7 +126,7 @@ module clima_radtran_types
     ! Particles
     integer :: npart
     type(ParticleXsection), allocatable :: part(:)
-    
+
     ! Water Continuum absorption. Can only be a thing if H2O is a species
     ! and if there are other gases in the atmosphere.
     type(WaterContinuum), allocatable :: cont
@@ -159,14 +159,14 @@ module clima_radtran_types
   interface OpticalProperties
     module procedure :: create_OpticalProperties
   end interface
-  
+
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !!! Work arrays for optical properties  !!!
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   type :: Kcoefficients
     real(dp), allocatable :: k(:,:) ! (nz, ngauss)
   end type
-  
+
   type :: OpacityBinWork
 
     ! Results of interpolation
@@ -189,7 +189,7 @@ module clima_radtran_types
     real(dp), allocatable :: tau(:)
     real(dp), allocatable :: w0(:)
     real(dp), allocatable :: gt(:)
-    
+
     ! work arrays that are needed only if
     ! k_method == k_RandomOverlapResortRebin
     real(dp), allocatable :: tau_k(:,:) ! (nz,nbin)
@@ -202,7 +202,7 @@ module clima_radtran_types
     integer, allocatable :: inds(:) ! (nbin*nbin)
     ! end work arrays that are needed for k_RandomOverlapResortRebin
 
-    ! work arrays that are only needed for if 
+    ! work arrays that are only needed for if
     ! k_method == k_AdapativeEquivalentExtinction
     real(dp), allocatable :: tau_grey(:,:) ! (nz,op%nk)
     real(dp), allocatable :: tau_grey_sum(:) ! (nz)
@@ -317,7 +317,7 @@ module clima_radtran_types
   interface RadiateWork
     module procedure :: create_RadiateWork
   end interface
-  
+
   ! for reading the stellar flux
   interface
     module subroutine read_stellar_flux(star_file, nw, wavl, photon_flux, err)
@@ -330,9 +330,9 @@ module clima_radtran_types
   end interface
 
 contains
-  
+
   function OpticalProperties_opacities2yaml(self) result(out)
-    use clima_const, only: 
+    use clima_const, only:
     class(OpticalProperties), intent(inout) :: self
     character(:), allocatable :: out
 
@@ -451,7 +451,7 @@ contains
     real(dp), intent(in) :: dtau(:,:) !! Extinction per cm or per pressure decade, according to tau_mode.
     real(dp), intent(in) :: w0(:,:) !! Dimensionless single-scattering albedo.
     real(dp), intent(in) :: g0(:,:) !! Dimensionless asymmetry parameter.
-    
+
     integer, intent(in) :: tau_mode !! TAU_MODE_DZ or TAU_MODE_DLOG10P.
 
     character(:), allocatable, intent(out) :: err
@@ -553,7 +553,7 @@ contains
     log10P = log10P(size(log10P):1:-1)
 
     allocate(dtau_interp(self%nw), w0_interp(self%nw), g0_interp(self%nw))
-   
+
     ! At each wavelength bin, create an interpolator in log10 pressure
     do i = 1,size(wv1)
       call dtau_interp(i)%initialize(log10P, dtau_tmp(:,i), ierr)
@@ -636,7 +636,7 @@ contains
     class(OpticalProperties), intent(inout) :: self
 
     real(dp), intent(in) :: P(:) !! (nz) Pressure (bars)
-    real(dp), intent(in) :: T(:) !! (nz) Temperature (K) 
+    real(dp), intent(in) :: T(:) !! (nz) Temperature (K)
     real(dp), intent(in) :: densities(:,:) !! Gas number densities, shape `(nz,ng)` (molecules/cm^3).
     real(dp), intent(in) :: dz(:) !! (nz) thickness of each layer (cm)
     real(dp), optional, intent(in) :: pdensities(:,:) !! (nz,np) particles/cm3
@@ -764,7 +764,7 @@ contains
           wrk%tausg(n) = wrk%tausg(n) + self%ray(i)%xs_0d(l)*opw%cols(k,j)
         enddo
       enddo
-      
+
       ! CIA
       wrk%taua(:) = 0.0_dp
       do i = 1,self%ncia
@@ -775,7 +775,7 @@ contains
           wrk%taua(n) = wrk%taua(n) + wrk%cia(k,i)*densities(k,j)*densities(k,jj)*dz(k)
         enddo
       enddo
-      
+
       ! Photolysis/Absorption
       do i = 1,self%npxs
         j = self%pxs(i)%sp_ind(1)
@@ -957,7 +957,7 @@ contains
 
     ! Asymmetry parameter
     res%g(:,l) = wrk%gt
-    
+
   end subroutine
 
   subroutine interpolate_Xsection(xs, l, T, res, pair_reuse)
@@ -967,7 +967,7 @@ contains
     real(dp), intent(in) :: T(:)
     real(dp), intent(out) :: res(:)
     logical, intent(in) :: pair_reuse(:)
-    
+
     integer :: j
     real(dp) :: val, TT
 
@@ -986,22 +986,22 @@ contains
         endif
       enddo
     endif
-    
+
   end subroutine
-  
+
   subroutine interpolate_WaterContinuum(cont, l, T, H2O, foreign, pair_reuse)
     use clima_eqns, only: ten2power
-    
+
     type(WaterContinuum), intent(inout) :: cont
     integer, intent(in) :: l
     real(dp), intent(in) :: T(:)
     real(dp), intent(out) :: H2O(:)
     real(dp), intent(out) :: foreign(:)
     logical, intent(in) :: pair_reuse(:)
-    
+
     integer :: j
     real(dp) :: val, TT
-    
+
     do j = 1,size(T)
       if (pair_reuse(j)) then
         H2O(j) = H2O(j-1)
@@ -1014,7 +1014,7 @@ contains
         foreign(j) = ten2power(val)
       endif
     enddo
-    
+
   end subroutine
 
   subroutine interpolate_Particle(part, l, radii, w0, qext, gt, ierr, pair_reuse)

@@ -2,7 +2,7 @@ module clima_adiabat
   use clima_const, only: dp, s_str_len
   use clima_types, only: Species
   use clima_rce_solver, only: RCEStepper, RCEOptions, RCEResult
-  use clima_radtran, only: Radtran
+  use clima_radtran, only: Radtran, ClimaRadtranWrk
   use linear_interpolation_module, only: linear_interp_1d
   use clima_eqns, only: ocean_solubility_fcn, temp_dependent_albedo_fcn
   use clima_adiabat_general, only: OceanFunction
@@ -81,16 +81,7 @@ module clima_adiabat
     
     ! Radiative transfer
     type(Radtran) :: rad
-    logical :: double_radiative_grid
-    integer :: nz_r
-    ! Work space for radiative transfer
-    real(dp), allocatable :: T_r(:)
-    real(dp), allocatable :: P_r(:)
-    real(dp), allocatable :: densities_r(:,:)
-    real(dp), allocatable :: dz_r(:)
-    real(dp), allocatable :: scale_height_r(:) !! Hydrostatic pressure scale height on the RT grid (cm).
-    real(dp), allocatable :: pdensities_r(:,:)
-    real(dp), allocatable :: pradii_r(:,:)
+    real(dp), allocatable, private :: P_bar(:) !! Pressure in the units used by Radtran.
 
     ! For custom mixing ratios
     !> Length ng. If true, then the species has a custom dry mixing ratio
@@ -177,6 +168,7 @@ module clima_adiabat
     real(dp) :: P_surf !! Surface pressure (dyn/cm^2).
     real(dp) :: P_trop !! Tropopause pressure (dyn/cm^2).
     real(dp), allocatable :: P(:) !! Layer-center pressure, shape `(nz)` (dyn/cm^2).
+    real(dp), allocatable :: P_edges(:) !! Pressure at the nz+1 flux interfaces (dyn/cm^2).
     real(dp) :: T_surf !! Surface temperature (K).
     real(dp), allocatable :: T(:) !! Layer-center temperature, shape `(nz)` (K).
     real(dp), allocatable :: f_i(:,:) !! Gas volume mixing ratios, shape `(nz,ng)`.
@@ -239,7 +231,7 @@ module clima_adiabat
 
     ! Private methods
     procedure, private :: compute_scale_height => AdiabatClimate_compute_scale_height
-    procedure, private :: copy_atm_to_radiative_grid => AdiabatClimate_copy_atm_to_radiative_grid
+    procedure, private :: redistribution_from_fluxes, radiative_fluxes
   end type
   
   interface AdiabatClimate
@@ -340,17 +332,13 @@ contains
   !! but it does not construct a physical atmospheric profile. Profile-building
   !! methods update the atmospheric state. Invalid or inconsistent input files
   !! are reported through `err`.
-  function create_AdiabatClimate(species_f, settings_f, star_f, data_dir, double_radiative_grid, err) result(c)
+  function create_AdiabatClimate(species_f, settings_f, star_f, data_dir, err) result(c)
     use futils, only: linspace
     use clima_types, only: ClimaSettings 
     character(*), intent(in) :: species_f !! Species YAML file.
     character(*), intent(in) :: settings_f !! Climate-settings YAML file.
     character(*), intent(in) :: star_f !! Stellar-flux text file.
     character(*), intent(in) :: data_dir !! Directory containing radiative-transfer data.
-    !> If true, radiative transfer is computed on a refined vertical grid.
-    !> Each physical layer is split into two RT layers, and two ghost RT layers
-    !> are added above the physical top to stabilize TOA behavior.
-    logical, optional, intent(in) :: double_radiative_grid
     character(:), allocatable, intent(out) :: err
     
     type(AdiabatClimate) :: c
@@ -413,24 +401,12 @@ contains
       return
     endif
 
-    if (present(double_radiative_grid)) then
-      c%double_radiative_grid = double_radiative_grid
-    else
-      c%double_radiative_grid = .true.
-    endif
-    if (c%double_radiative_grid) then
-      ! Doubled RT grid plus two ghost layers above the physical top layer.
-      c%nz_r = c%nz*2 + 2
-    else
-      c%nz_r = c%nz
-    endif
-    allocate(c%scale_height_r(c%nz_r), c%scale_height(c%nz))
-    allocate(c%T_r(c%nz_r),c%P_r(c%nz_r),c%densities_r(c%nz_r,c%sp%ng),c%dz_r(c%nz_r))
-    allocate(c%pdensities_r(c%nz_r,c%sp%np),c%pradii_r(c%nz_r,c%sp%np))
+    allocate(c%scale_height(c%nz), c%P_bar(c%nz), c%P_edges(c%nz+1))
+    c%P_edges = 0
     ! Make radiative transfer with list of species, from species file
     ! and the optical-properties from the settings file
     c%rad = Radtran(c%species_names, c%particle_names, s, star_f, s%number_of_zenith_angles, &
-                    s%surface_albedo, c%nz_r, data_dir, err)
+                    s%surface_albedo, c%nz, data_dir, err)
     if (allocated(err)) return
 
     ! Custom mixing ratios
@@ -825,58 +801,45 @@ contains
     self%scale_height = Rgas*self%T/(mubar*self%gravity)
   end subroutine
 
-  !> Copies the atmosphere to the data used for radiative transfer
-  subroutine AdiabatClimate_copy_atm_to_radiative_grid(self)
+  ! Both RCE solvers use downward net flux (mW/m^2) at physical interfaces.
+  ! Trial columns must not overwrite spectral results for the accepted state.
+  subroutine radiative_fluxes(self, compute_solar, compute_opacity, trial, flux, err)
+    use clima_radiation, only: net_flux
     class(AdiabatClimate), intent(inout) :: self
-    integer :: i
+    logical, intent(in) :: compute_solar, compute_opacity, trial
+    real(dp), intent(out) :: flux(:)
+    character(:), allocatable, intent(out) :: err
+    real(dp) :: tau, k, f
 
-    if (self%double_radiative_grid) then
-      ! In doubled-grid mode, each physical layer i maps to RT layers 2*i-1 and 2*i.
-      ! We then append two ghost RT layers that copy top-layer properties.
-      do i = 1,self%nz
-        self%T_r(2*(i-1)+1) = self%T(i)
-        self%T_r(2*(i-1)+2) = self%T(i)
-
-        self%scale_height_r(2*(i-1)+1) = self%scale_height(i)
-        self%scale_height_r(2*(i-1)+2) = self%scale_height(i)
-
-        self%P_r(2*(i-1)+1) = self%P(i)
-        self%P_r(2*(i-1)+2) = self%P(i)
-
-        self%densities_r(2*(i-1)+1,:) = self%densities(i,:)
-        self%densities_r(2*(i-1)+2,:) = self%densities(i,:)
-
-        self%pdensities_r(2*(i-1)+1,:) = self%pdensities(i,:)
-        self%pdensities_r(2*(i-1)+2,:) = self%pdensities(i,:)
-
-        self%pradii_r(2*(i-1)+1,:) = self%pradii(i,:)
-        self%pradii_r(2*(i-1)+2,:) = self%pradii(i,:)
-
-        self%dz_r(2*(i-1)+1) = 0.5_dp*self%dz(i)
-        self%dz_r(2*(i-1)+2) = 0.5_dp*self%dz(i)
-      enddo
-      ! Fill in ghost layers
-      do i = 1,2
-        self%T_r(2*self%nz+i) = self%T_r(2*self%nz)
-        self%scale_height_r(2*self%nz+i) = self%scale_height_r(2*self%nz)
-        self%P_r(2*self%nz+i) = self%P_r(2*self%nz)
-        self%densities_r(2*self%nz+i,:) = self%densities_r(2*self%nz,:)
-        self%pdensities_r(2*self%nz+i,:) = self%pdensities_r(2*self%nz,:)
-        self%pradii_r(2*self%nz+i,:) = self%pradii_r(2*self%nz,:)
-        self%dz_r(2*self%nz+i) = self%dz_r(2*self%nz)
-      enddo
-    else
-      self%T_r = self%T
-      self%P_r = self%P
-      self%densities_r = self%densities
-      self%pdensities_r = self%pdensities
-      self%pradii_r = self%pradii
-      self%dz_r = self%dz
-      self%scale_height_r = self%scale_height
-    endif
-
+    self%P_bar(:) = self%P/1.e6_dp
+    call self%rad%stage_radiation(self%T_surf,self%T,self%P_bar,self%densities,self%dz, &
+      self%pdensities,self%pradii,self%scale_height,compute_solar,compute_opacity,err)
+    if (allocated(err)) return
+    associate(a => self%rad%trial)
+      if (self%tidally_locked_dayside .and. compute_solar) then
+        call self%redistribution_from_fluxes(a%ir,a%solar,tau,k,f,err)
+        if (allocated(err)) return
+        a%enhancement = 4*f
+      endif
+      if (trial) then
+        call net_flux(a%ir,a%solar,a%enhancement,flux)
+      else
+        call self%rad%publish_radiation()
+        flux = self%rad%f_total
+      endif
+    end associate
   end subroutine
-  
+
+  subroutine current_TOA_fluxes(self, ISR, OLR, err)
+    class(AdiabatClimate), intent(inout) :: self
+    real(dp), intent(out) :: ISR, OLR
+    character(:), allocatable, intent(out) :: err
+    if (associated(self%albedo_fcn)) self%rad%surface_albedo = self%albedo_fcn(self%T_surf)
+    self%P_bar(:) = self%P/1.e6_dp
+    call self%rad%TOA_fluxes(self%T_surf,self%T,self%P_bar,self%densities,self%dz, &
+      self%pdensities,self%pradii,ISR=ISR,OLR=OLR,scale_height=self%scale_height,err=err)
+  end subroutine
+
   !> Construct a pseudoadiabatic profile and return its top-of-atmosphere fluxes.
   subroutine AdiabatClimate_TOA_fluxes(self, T_surf, P_i_surf, ISR, OLR, err)
     class(AdiabatClimate), intent(inout) :: self
@@ -890,16 +853,7 @@ contains
     call self%make_profile(T_surf, P_i_surf, err)
     if (allocated(err)) return
 
-    ! set albedo
-    if (associated(self%albedo_fcn)) then
-      self%rad%surface_albedo = self%albedo_fcn(T_surf)
-    endif
-    
-    ! Do radiative transfer
-    call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
-                             self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
-                             scale_height=self%scale_height_r, err=err)
+    call current_TOA_fluxes(self, ISR, OLR, err)
     if (allocated(err)) return
     
   end subroutine
@@ -917,16 +871,7 @@ contains
     call self%make_column(T_surf, N_i_surf, err)
     if (allocated(err)) return
 
-    ! set albedo
-    if (associated(self%albedo_fcn)) then
-      self%rad%surface_albedo = self%albedo_fcn(T_surf)
-    endif
-    
-    ! Do radiative transfer
-    call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
-                             self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
-                             scale_height=self%scale_height_r, err=err)
+    call current_TOA_fluxes(self, ISR, OLR, err)
     if (allocated(err)) return
 
   end subroutine
@@ -947,16 +892,7 @@ contains
     call self%make_profile_bg_gas(T_surf, P_i_surf, P_surf, bg_gas, err)
     if (allocated(err)) return
 
-    ! set albedo
-    if (associated(self%albedo_fcn)) then
-      self%rad%surface_albedo = self%albedo_fcn(T_surf)
-    endif
-    
-    ! Do radiative transfer
-    call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
-                             self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
-                             scale_height=self%scale_height_r, err=err)
+    call current_TOA_fluxes(self, ISR, OLR, err)
     if (allocated(err)) return
 
   end subroutine
@@ -975,16 +911,7 @@ contains
     call self%make_profile_dry(P, T, f_i, err)
     if (allocated(err)) return
 
-    ! set albedo
-    if (associated(self%albedo_fcn)) then
-      self%rad%surface_albedo = self%albedo_fcn(self%T_surf)
-    endif
-    
-    ! Do radiative transfer
-    call self%copy_atm_to_radiative_grid()
-    call self%rad%TOA_fluxes(self%T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
-                             self%pdensities_r, self%pradii_r, ISR=ISR, OLR=OLR, &
-                             scale_height=self%scale_height_r, err=err)
+    call current_TOA_fluxes(self, ISR, OLR, err)
     if (allocated(err)) return
     
   end subroutine
@@ -1063,7 +990,7 @@ contains
       if (self%solve_for_T_trop) then; block
         use clima_eqns, only: skin_temperature
         real(dp) :: bond_albedo, stellar_radiation
-        bond_albedo = self%rad%wrk_sol%fup_n(self%nz_r+1)/self%rad%wrk_sol%fdn_n(self%nz_r+1)
+        bond_albedo = self%rad%wrk_sol%fup_n(self%nz+1)/self%rad%wrk_sol%fdn_n(self%nz+1)
         stellar_radiation = self%rad%bolometric_flux()
         fvec_(2) = skin_temperature(stellar_radiation*rad_enhancement, bond_albedo) - T_trop
       endblock; endif
@@ -1339,6 +1266,7 @@ contains
     P_new = density_new(:)*k_boltz*T_new(:)
 
     self%P(:) = P_new(:)
+    self%P_edges(2:self%nz) = sqrt(self%P(1:self%nz-1)*self%P(2:))
     self%T(:) = T_new(:)
     self%f_i(:,:) = f_i_new(:,:)
     self%z(:) = z_new(:)
@@ -1463,10 +1391,18 @@ contains
   !! A top-of-atmosphere flux method must be called first because this calculation
   !! uses the current atmospheric state and radiative-transfer results.
   subroutine AdiabatClimate_heat_redistribution_parameters(self, tau_LW, k_term, f_term, err)
+    class(AdiabatClimate), intent(inout) :: self
+    real(dp), intent(out) :: tau_LW, k_term, f_term
+    character(:), allocatable, intent(out) :: err
+    call self%redistribution_from_fluxes(self%rad%wrk_ir,self%rad%wrk_sol,tau_LW,k_term,f_term,err)
+  end subroutine
+
+  subroutine redistribution_from_fluxes(self, ir, solar, tau_LW, k_term, f_term, err)
     use clima_const, only: c_light
     use clima_eqns, only: k_term_heat_redistribution, f_heat_redistribution, &
                           gravity, heat_capacity_eval, planck_fcn
     class(AdiabatClimate), intent(inout) :: self
+    type(ClimaRadtranWrk), intent(in) :: ir, solar
     real(dp), intent(out) :: tau_LW !! Dimensionless Planck-weighted longwave optical depth.
     real(dp), intent(out) :: k_term !! Dimensionless `k` term in Equation 10.
     real(dp), intent(out) :: f_term !! Dimensionless redistribution factor `f` in Equation 10.
@@ -1481,7 +1417,7 @@ contains
     real(dp) ::  cp_tmp, cp
 
     ! equilibrium temperature
-    bond_albedo = self%rad%wrk_sol%fup_n(self%nz_r+1)/self%rad%wrk_sol%fdn_n(self%nz_r+1)
+    bond_albedo = solar%fup_n(self%nz+1)/solar%fdn_n(self%nz+1)
     Teq = self%rad%equilibrium_temperature(bond_albedo)
     
     ! gravity
@@ -1516,7 +1452,7 @@ contains
       denominator = 0.0_dp
       do i = 1,self%rad%ir%nw
         dlambda = self%rad%ir%wavl(i+1) - self%rad%ir%wavl(i) ! Width of a wavelength bin (nm)
-        tau_lambda = sum(self%rad%wrk_ir%tau_band(:,i)) ! IR optical depth
+        tau_lambda = sum(ir%tau_band(:,i)) ! IR optical depth
 
         avg_freq = 0.5_dp*(self%rad%ir%freq(i) + self%rad%ir%freq(i+1))
         avg_lam = (c_light*1.0e9_dp/avg_freq) ! (m/s) * (nm/m) * (s) = nm

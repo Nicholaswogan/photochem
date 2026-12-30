@@ -1,18 +1,16 @@
 cimport RTChannel_pxd as rtc_pxd
 
 cdef class RTChannel:
-  """Non-owning view of spectral-grid metadata for one radiative channel.
+  """View of spectral-grid metadata for one radiative channel.
 
-  Obtain this object from ``Radtran.ir`` or ``Radtran.sol`` and keep the parent
-  climate model alive while using it. Array-valued properties return copies.
+  Obtain this object from ``Radtran.ir`` or ``Radtran.sol`` on a Radtran
+  object. The view retains its parent. Array-valued properties return copies.
   """
   cdef rtc_pxd.RTChannel *_ptr
+  cdef object _owner
 
   def __init__(self):
-    pass
-  
-  def __dealloc__(self):
-    pass
+    raise TypeError("Obtain RTChannel from AdiabatClimate.rad")
 
   property wavl:
     """ndarray, shape (nw + 1,): Read-only copy of spectral-bin edges (nm)."""

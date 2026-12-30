@@ -191,11 +191,6 @@ contains
 
     converged = .false.
 
-    if (.not.self%double_radiative_grid) then
-      err = 'AdiabatClimate must be initialized with "double_radiative_grid" set to True '// &
-            'in order to call RCE.'
-      return
-    endif
     if (size(T_guess) /= self%nz) then
       err = "T_guess has the wrong dimension"
       return
@@ -711,27 +706,8 @@ contains
       self%lapse_rate(i) = (log(self%T(i)) - log(self%T(i-1)))/(log(self%P(i)) - log(self%P(i-1)))
     enddo
 
-    ! radiative transfer
-    call self%copy_atm_to_radiative_grid()
-    call self%rad%radiate(self%T_surf, self%T_r, self%P_r/1.0e6_dp, self%densities_r, self%dz_r, &
-      self%pdensities_r, self%pradii_r, compute_solar=compute_solar, compute_opacity=compute_opacity, &
-      scale_height=self%scale_height_r, err=err)
+    call self%radiative_fluxes(compute_solar,compute_opacity,.false.,f_total,err)
     if (allocated(err)) return
-
-    ! Considers a tidally locked dayside climate. We only compute this for
-    ! compute_solar == True.
-    if (self%tidally_locked_dayside .and. compute_solar) then; block
-      real(dp) :: tau_LW, k_term, f_term, rad_enhancement
-      call self%heat_redistribution_parameters(tau_LW, k_term, f_term, err)
-      if (allocated(err)) return
-
-      rad_enhancement = 4.0_dp*f_term
-      call self%rad%apply_radiation_enhancement(rad_enhancement)
-    endblock; endif
-
-    do i = 1,self%nz+1
-      f_total(i) = self%rad%f_total(2*i-1)
-    enddo
 
     call AdiabatClimate_residuals_with_convection(self, f_total, self%lapse_rate, self%lapse_rate_intended, dFdt, dTdt, err)
     if (allocated(err)) return

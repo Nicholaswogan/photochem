@@ -11,8 +11,8 @@ cdef class AdiabatClimate:
   Atmospheric profiles run from the surface upward.
 
   Array-valued properties return copies. The ``rad`` property and its nested
-  channel and work objects are non-owning views; keep this model alive while
-  using them.
+  channel and work objects retain this model. Radiation uses the physical
+  layers and returns fluxes at the nz+1 pressures in P_edges.
   """
 
   cdef wa_pxd.AdiabatClimate *_ptr
@@ -36,7 +36,7 @@ cdef class AdiabatClimate:
     PyObject_GenericSetAttr(self, name, value)
 
   def __init__(self, str species_file, str settings_file, 
-                     str flux_file, data_dir = None, cbool double_radiative_grid = True):           
+                     str flux_file, data_dir = None):
     """Initialize an ``AdiabatClimate`` model from its input files.
 
     Construction allocates the model and configurable defaults but does not
@@ -54,10 +54,6 @@ cdef class AdiabatClimate:
     data_dir : str, optional
         Directory containing radiative-transfer data. By default, use the
         installed ``photochem_clima_data`` package.
-    double_radiative_grid : bool, optional
-        If True (default), radiative transfer uses a refined grid where each
-        physical layer is split into two RT layers, plus two ghost RT layers
-        above the model top to improve TOA numerical stability.
     """
 
     self._init_called = True
@@ -79,9 +75,8 @@ cdef class AdiabatClimate:
     cdef char err[ERR_LEN+1]
     
     # Initialize
-    wa_pxd.adiabatclimate_create_wrapper(self._ptr, species_file_c,
-                                         settings_file_c, flux_file_c, data_dir_c, &double_radiative_grid,
-                                         err)
+    wa_pxd.adiabatclimate_create(self._ptr, species_file_c,
+                                 settings_file_c, flux_file_c, data_dir_c, err)
     if len(err.strip()) > 0:
       raise ClimaException(err.decode("utf-8").strip())
 
@@ -775,6 +770,7 @@ cdef class AdiabatClimate:
       wa_pxd.adiabatclimate_make_column_p_guess_get_size(self._ptr, &dim1)
       if arr.shape[0] != dim1:
         raise ClimaException('make_column_P_guess must have shape (number_of_gases,).')
+      arr = np.ascontiguousarray(arr)
       wa_pxd.adiabatclimate_make_column_p_guess_set(self._ptr, &dim1, <double *>arr.data)
 
   property solve_for_T_trop:
@@ -833,6 +829,7 @@ cdef class AdiabatClimate:
       wa_pxd.adiabatclimate_rh_get_size(self._ptr, &dim1)
       if arr.shape[0] != dim1:
         raise ClimaException('RH must have shape (number_of_gases,).')
+      arr = np.ascontiguousarray(arr)
       wa_pxd.adiabatclimate_rh_set(self._ptr, &dim1, <double *>arr.data)
 
   property ocean_args_p:
@@ -925,12 +922,10 @@ cdef class AdiabatClimate:
       return c2stringarr(particle_names_c, S_STR_LEN, dim1)
 
   property rad:
-    """Radtran: Non-owning view of the model's radiative-transfer object.
-
-    Keep this ``AdiabatClimate`` alive while using the returned object.
-    """
+    """Radtran: View of radiative transfer that keeps this climate model alive."""
     def __get__(self):
-      var = Radtran()
+      cdef Radtran var = Radtran.__new__(Radtran)
+      var._owner = self
       wa_pxd.adiabatclimate_rad_get(self._ptr, &var._ptr)
       return var
   
@@ -1176,6 +1171,15 @@ cdef class AdiabatClimate:
       wa_pxd.adiabatclimate_p_get_size(self._ptr, &dim1)
       cdef ndarray arr = np.empty(dim1, np.double)
       wa_pxd.adiabatclimate_p_get(self._ptr, &dim1, <double *>arr.data)
+      return arr
+
+  property P_edges:
+    """ndarray, shape (nz+1,): Pressure at flux interfaces from surface to top (dyn/cm^2)."""
+    def __get__(self):
+      cdef int dim1
+      wa_pxd.adiabatclimate_p_edges_get_size(self._ptr, &dim1)
+      cdef ndarray arr = np.empty(dim1, np.double)
+      wa_pxd.adiabatclimate_p_edges_get(self._ptr, &dim1, <double *>arr.data)
       return arr
 
   property T_surf:
