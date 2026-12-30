@@ -11,7 +11,7 @@ module clima_rce_solver
     integer :: max_steps=180
     real(dp) :: flux_atol=1.e-10_dp ! W/m^2
     real(dp) :: dt_initial=1.e5_dp ! pseudo-seconds
-    real(dp) :: jacobian_eps=0.02_dp ! K
+    real(dp) :: jacobian_eps=0.02_dp ! K, base perturbation for numerical derivatives
     real(dp) :: max_dlnp=0.01_dp ! parcel substep
     real(dp) :: dt_growth=3._dp, dt_reduction=0.25_dp
     real(dp) :: max_temperature_change=0._dp ! K, zero selects a local temperature-dependent limit
@@ -331,7 +331,7 @@ contains
     subroutine derivative(j,msg)
       integer, intent(in) :: j
       character(:), allocatable, intent(out) :: msg
-      real(dp) :: eps
+      real(dp) :: eps,slope,noise,cap_eps
       integer :: fd_try
       logical :: good
 
@@ -339,6 +339,22 @@ contains
       ! opacity. Always compute it with a complete radiation call.
       if (j==1.or.full.or..not.s%chained) then
         eps=s%options%jacobian_eps
+        ! For a full gap derivative, two nearby radiation calls can be
+        ! indistinguishable in a weakly emitting layer. Balance roundoff
+        ! in the derivative (noise/eps) against a forward difference
+        ! error of order slope*eps/T. Limit the increase to 0.5% of T.
+        if (full.and.j>1) then
+          slope=abs(s%thermal(j,j)-s%thermal(j-1,j))
+          noise=epsilon(1._dp)*s%gross(j)
+          cap_eps=0.005_dp*s%current%t(j)
+          if (noise>0.and.cap_eps>eps) then
+            if (noise*s%current%t(j)>=slope*cap_eps**2) then
+              eps=cap_eps
+            else
+              eps=max(eps,sqrt(noise*s%current%t(j)/slope))
+            endif
+          endif
+        endif
         do fd_try=1,8
           z=s%y
           z(j)=z(j)+eps

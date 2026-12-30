@@ -82,6 +82,7 @@ program test_rce
   call test_temperature_domain()
   call test_thermal_balance()
   call test_refresh()
+  call test_weak_derivative()
   call test_faces()
   call test_small_gap()
   call test_retries()
@@ -223,6 +224,7 @@ contains
 
     s%y=[300._dp,2._dp]
     s%flux=[0._dp,1._dp]
+    s%gross=[300._dp,300._dp]
     s%capacity=[1._dp,1._dp]
     allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2),s%thermal(2,2))
     call simple_column(s%y,s%current,1,valid)
@@ -248,6 +250,39 @@ contains
     call advance(nonlinear,result,simple_column,curved_cooling,msg)
     if (allocated(msg)) error stop msg
     if (result%full_jacobian_steps/=2.or.result%jacobian_retries/=1) error stop 'repeated cheap proposal'
+  end subroutine
+
+  subroutine test_weak_derivative()
+    type(RCEStepper) :: s
+    type(RCEResult) :: result
+    character(:), allocatable :: msg
+    logical :: valid
+
+    s%y=[300._dp,2._dp]
+    s%gross=[2000._dp,2000._dp]
+    s%flux=[0._dp,0._dp]
+    s%capacity=[1._dp,1._dp]
+    allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2),s%thermal(2,2))
+    call simple_column(s%y,s%current,1,valid)
+    s%thermal=0
+    s%thermal(2,2)=-1.e-12_dp
+    s%options%full_jacobian=.true.
+    s%dt=1
+    call advance(s,result,simple_column,weak_cooling,msg)
+    if (allocated(msg)) error stop msg
+    ! At 1000 W/m² the signal from a 0.02 K perturbation rounds away.
+    if (abs(s%jac(2,2)+1.e-12_dp)>5.e-14_dp) error stop 'unresolved weak derivative'
+    if (result%radiation_columns/=2) error stop 'extra radiation perturbation'
+  end subroutine
+
+  subroutine weak_cooling(column,flux,capacity,msg)
+    type(RCEColumn), intent(in) :: column
+    real(dp), intent(out) :: flux(:),capacity(:)
+    character(:), allocatable, intent(out) :: msg
+    real(dp) :: outgoing
+    outgoing=1000._dp+1.e-12_dp*(column%t(2)-302)
+    flux=[300._dp-column%t(1),1000._dp-outgoing]
+    capacity=1
   end subroutine
 
   subroutine curved_cooling(column,flux,capacity,msg)
@@ -308,8 +343,10 @@ contains
     ! faces, dt=1/2 is singular on the open face, dt=1/4 succeeds.
     s%y=[300._dp,0._dp]
     s%flux=[-1._dp,0._dp]
+    s%gross=[1._dp,1._dp]
     s%capacity=[1._dp,1._dp]
-    allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2))
+    allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2),s%thermal(2,2))
+    s%thermal=0
     call simple_column(s%y,s%current,1,valid)
     s%options%full_jacobian=.true.
     s%dt=1

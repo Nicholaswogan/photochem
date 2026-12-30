@@ -129,7 +129,7 @@ To reuse custom settings, pass the same options object again.
 | `flux_atol` | 1e-10 | Absolute minimum flux tolerance (W/m²) |
 | `flux_rtol` | 1e-6 | Tolerance as a fraction of absorbed stellar plus internal power |
 | `dt_initial` | 100000 | Initial pseudo-timestep in seconds |
-| `jacobian_eps` | 0.02 | Perturbation for direct profile differences (K) |
+| `jacobian_eps` | 0.02 | Initial perturbation for direct profile differences (K) |
 | `max_dlnp` | 0.01 | Largest parcel substep in log pressure, from 0.00001 to 0.1 |
 | `dt_growth` | 3 | Multiply the timestep by this factor after acceptance (at least 1) |
 | `dt_reduction` | 0.25 | Multiply the timestep by this factor after a rejected timestep (strictly between 0 and 1) |
@@ -154,6 +154,12 @@ and applies the analytic thermal emission response at fixed optical properties.
 With many open gaps it propagates local parcel derivatives up the column to
 avoid repeating entire lifts. Every proposed endpoint gets a complete
 radiation calculation, including solar flux and updated opacity.
+
+In weakly emitting layers, the change in net flux over a small temperature
+perturbation can disappear in rounding. For a full numerical gap derivative
+the solver can increase the perturbation up to 0.5% of the local temperature.
+The estimate uses the gross radiation streams and the layer's fixed-opacity
+cooling slope. The surface perturbation still starts at `jacobian_eps`.
 
 If the predicted flux error is at most half the original error and the
 actual error exceeds that target, the stepper retries once with full
