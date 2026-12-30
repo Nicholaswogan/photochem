@@ -188,7 +188,7 @@ def test_two_vapors():
     p = [270.e6, 5.e6, 1.e6, 0., 0., 0., 0.]
     guess = np.maximum(150., 245. * (100. / 6.e6)**((np.arange(20) + .5)*.16/20))
     result = c.solve_rce(p, 245., guess)
-    assert result.converged and abs(c.T_surf - 274.005) < .05
+    assert result.converged and abs(c.T_surf - 268.694) < .05
     check_column(c, result)
     # Simultaneous rainout reduces both vapor abundances relative to N2.
     ratios = c.f_i[:, :2] / c.f_i[:, 2:3]
@@ -303,7 +303,7 @@ def test_repelling_branch():
     c.rad.photon_scale_factor = 1.02
     options = clima.RCEOptions(dt_initial=1.e15)
     p = [1.e7, 0., 100., 0., 0., 0., 0.]
-    for start, target in [(321.0, 263.704), (321.25, 446.517)]:
+    for start, target in [(321.95, 263.701), (322.20, 439.237)]:
         r = c.solve_rce(p, start, np.full(20, 150.), options=options)
         assert r.converged and r.rejections['orientation'] > 0
         assert r.max_constraint_iterations >= 1

@@ -8,6 +8,7 @@ program test
   call test_cold_planck()
   call test_layer_adding()
   call test_thermal_response()
+  call test_thermal_source()
   call test_thermal_refinement()
   call test_mixing([0.2d0,0.3d0,0.5d0])
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
@@ -84,6 +85,71 @@ contains
         enddo
       enddo
     enddo
+  end subroutine
+
+  subroutine test_thermal_source()
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    implicit none
+    type(SlabWork) :: work
+    integer, parameter :: n = 4
+    real(dp) :: tau(n),zero(n),b(n+1),up(n+1),down(n+1),e,t,s,h,omega(n)
+    integer :: i,j,scatter
+    call init_slabs(work,n)
+    zero = 0
+
+    ! Isolate layer 2's emission by removing transmitted incident flux.
+    ! For pure absorption at unit depth the half-layer transmission is e.
+    ! The directional slope is e^2 and the far-face weight is e*(1-2*e).
+    tau = 1
+    b = 0
+    b(3) = 1
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    e = exp(-1._dp)
+    t = e*e
+    s = 0.5_dp*e*(1-2*e)*(1-t)
+    if (abs((up(2)-t*up(3))/pi-s) > 1.e-13_dp .or. &
+        abs((down(3)-t*down(2))/pi-(t+s)) > 1.e-13_dp) error stop 'Directional and curvature weights'
+
+    ! Thin gray equilibrium over a black surface has constant net flux.
+    ! In units of pi, B(x)=(1/2+x)/(1+n*h) at optical depth x.
+    h = 1.e-4_dp/n
+    tau = h
+    b(1:n) = [(0.5_dp+(i-0.5_dp)*h,i=1,n)]/(1+n*h)
+    b(n+1) = 1
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    if (maxval(abs((up-down)/pi-1/(1+n*h))) > h**2) error stop 'Thin gray equilibrium'
+
+    ! In the opaque interior the net upward flux divided by pi tends to
+    ! dB/dtau. Evaluate it halfway down a quadratic profile.
+    tau = 100
+    b(1:n) = [(1+((i-.5_dp)/n)**2,i=1,n)]
+    b(n+1) = 2
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    if (abs((up(3)-down(3))/pi-1/(n*tau(1))) > 1.e-13_dp) error stop 'Opaque diffusion limit'
+
+    ! At fixed optics a hotter neighbor or reflecting ground must never
+    ! cool a layer. Exercise a nearly transparent cell between absorbers.
+    tau = [1.e-5_dp,1._dp,1.e-10_dp,0.1_dp]
+    do scatter = 0,1
+      omega = scatter*0.75_dp
+      do j = 1,n+1
+        b = 0
+        b(j) = 1
+        call thermal_transfer(work,n,tau,omega,zero,0.01_dp,.true.,1.e-6_dp,b,up,down)
+        do i = 1,n
+          if (i == j) cycle
+          if (down(i)-up(i)-down(i+1)+up(i+1) < -1.e-13_dp) error stop 'Negative cross-heating'
+        enddo
+      enddo
+    enddo
+
+    ! The temperature of a transparent cell must be invisible in both streams.
+    tau(3) = 0
+    b = 0
+    b(3) = 1
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    if (maxval(abs(up)+abs(down)) > 1.e-15_dp) error stop 'Transparent neighbor affects emission'
   end subroutine
 
   subroutine test_thermal_refinement()

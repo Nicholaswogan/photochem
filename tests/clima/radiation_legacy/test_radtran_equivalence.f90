@@ -78,23 +78,27 @@ contains
       call new%radiate(ts,temp,pressure,density,dz,particles,radius,scale_height=height,err=err)
       if (allocated(err)) error stop err
       call compare_channels(old%wrk_sol,new%wrk_sol)
-      if (test > 1) call explicit_halves(old,temp,ts)
+      if (test > 1) call match_thermal_sources(old,temp,ts)
       ! Photon intensity is only defined for the solar channel.
       old%wrk_ir%amean = 0
       call compare_channels(old%wrk_ir,new%wrk_ir)
     enddo
   end subroutine
 
-  ! Give the tridiagonal solver the same piecewise-linear Planck source by
-  ! explicitly splitting layers. Only the physical faces enter the comparison.
-  subroutine explicit_halves(old, temp, ts)
+  ! Compare transport with the same emission in each slab. A single
+  ! radiance at each interface cannot encode the two directional sources.
+  ! The legacy opacities and Toon transport are still independent.
+  subroutine match_thermal_sources(old, temp, ts)
     use clima_eqns, only: planck_fcn
+    use clima_radiation_transfer, only: SlabWork, init_slabs, thermal_transfer
     type(RadtranLegacy), intent(inout) :: old
     real(dp), intent(in) :: temp(:), ts
-    real(dp) :: b(2*size(temp)+1), up(size(b)), down(size(b)), freq, df, weight
-    integer :: layer(2*size(temp)), i, j, k, l, n
+    type(SlabWork) :: work
+    real(dp) :: b(size(temp)+1), up(size(b)), down(size(b)), freq, df, weight
+    real(dp) :: emission(size(temp),2)
+    integer :: i, j, k, l, n
     n = size(temp)
-    layer = [((i+1)/2,i=1,2*n)]
+    call init_slabs(work,n)
     associate(w => old%wrk_ir)
       w%fup_a = 0
       w%fdn_a = 0
@@ -104,17 +108,20 @@ contains
         l = old%ir%ind_start+j-1
         freq = (old%ir%freq(j)+old%ir%freq(j+1))/2
         do i = 1,n
-          b(2*i) = planck_fcn(freq,temp(n+1-i))
+          b(i) = planck_fcn(freq,temp(n+1-i))
         enddo
-        b(1) = b(2)
-        b(3:2*n-1:2) = (b(2:2*n-2:2) + b(4:2*n:2))/2
-        b(2*n+1) = planck_fcn(freq,ts)
+        b(n+1) = planck_fcn(freq,ts)
         do k = 1,size(old%op%kset%wbin)
-          call two_stream_ir(2*n,old%opr%tau(layer,k,l)/2,old%opr%w0(layer,k,l),old%opr%g(layer,l), &
-            old%surface_emissivity(j),old%has_hard_surface,old%ir_tau_min,b,up,down)
+          associate(tau => old%opr%tau(:,k,l), omega => old%opr%w0(:,k,l), g => old%opr%g(:,l))
+            ! SlabWork retains the emitted fluxes before multiple reflections.
+            call thermal_transfer(work,n,tau,omega,g,old%surface_emissivity(j),old%has_hard_surface,old%ir_tau_min,b,up,down)
+            emission(:,1) = work%up
+            emission(:,2) = work%down
+            call two_stream_ir(n,tau,omega,g,old%surface_emissivity(j),old%has_hard_surface,old%ir_tau_min,b,up,down,emission)
+          end associate
           weight = old%op%kset%wbin(k)
-          w%fup_a(:,j) = w%fup_a(:,j)+weight*up(2*n+1:1:-2)
-          w%fdn_a(:,j) = w%fdn_a(:,j)+weight*down(2*n+1:1:-2)
+          w%fup_a(:,j) = w%fup_a(:,j)+weight*up(n+1:1:-1)
+          w%fdn_a(:,j) = w%fdn_a(:,j)+weight*down(n+1:1:-1)
         enddo
         df = old%ir%freq(j)-old%ir%freq(j+1)
         w%fup_n = w%fup_n+df*w%fup_a(:,j)

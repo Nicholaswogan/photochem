@@ -230,7 +230,9 @@ resolution and try starting from both warmer and cooler columns. Reaching
 
 ## Radiative-transfer state
 
-Radiation uses the same `nz` layers as the atmosphere. The layer temperatures specify the thermal source at the centers. Each interior interface shares the mean Planck radiance of its neighbors. At the top the source uses the highest layer, and at the surface it uses the surface temperature. The solver combines the two halves of each layer internally.
+Radiation uses the same `nz` layers as the atmosphere. Each layer emits upward and downward using its own Planck radiance and those of its immediate neighbors. The weights depend on the optical properties in each spectral interval. A transparent neighbor contributes nothing. In a smooth, opaque region the difference between the two streams recovers the diffusion limit.
+
+For a column over a solid surface, the solver limits these weights so that warming a neighbor or the surface cannot reduce a layer's radiative heating at fixed optical properties. This matters when adjacent layers have very different optical depths. The thermal Jacobian uses the same weights as the flux calculation. Gas giants retain a separate diffusive lower boundary condition.
 
 For a model `c`, use `c.P` for layer quantities such as temperature, composition, and band optical depth. Use `c.P_edges` for fluxes. The first pressure is `c.P_surf` and the last is `c.P_top`. Fluxes and pressures run from the surface upward.
 
