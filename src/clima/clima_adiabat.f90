@@ -213,10 +213,12 @@ module clima_adiabat
     procedure :: surface_temperature_bg_gas => AdiabatClimate_surface_temperature_bg_gas
     ! Routines for full radiative convective equilibrium
     procedure, private :: make_profile_rc => AdiabatClimate_make_profile_rc
-    procedure :: initialize_stepper
+    procedure, private :: initialize_stepper_default, initialize_stepper_custom
+    generic :: initialize_stepper => initialize_stepper_default, initialize_stepper_custom
     procedure :: step
     procedure :: destroy_stepper
-    procedure :: solve_rce
+    procedure, private :: solve_rce_default, solve_rce_custom
+    generic :: solve_rce => solve_rce_default, solve_rce_custom
     procedure :: stepper_active
     procedure :: RCE => AdiabatClimate_RCE
     ! Utilities
@@ -239,9 +241,20 @@ module clima_adiabat
   end interface
 
   interface
-    module subroutine initialize_stepper(self, P_i_surf, T_surf_guess, T_guess, options, err)
+    module subroutine initialize_stepper_default(self, P_i_surf, T_surf_guess, T_guess, options, err)
       class(AdiabatClimate), intent(inout) :: self
       real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
+      type(RCEOptions), optional, intent(in) :: options
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    module subroutine initialize_stepper_custom(self, P_i_surf, T_surf_guess, T_guess, &
+                                                  sp_custom, P_custom, mix_custom, options, err)
+      class(AdiabatClimate), intent(inout) :: self
+      real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
+      character(*), intent(in) :: sp_custom(:) !! Gases to treat as dry, even when saturation data exist.
+      real(dp), intent(in) :: P_custom(:) !! Decreasing pressure in dyn/cm^2.
+      real(dp), intent(in) :: mix_custom(:,:) !! Relative weights, (pressure, species).
       type(RCEOptions), optional, intent(in) :: options
       character(:), allocatable, intent(out) :: err
     end subroutine
@@ -259,9 +272,19 @@ module clima_adiabat
       class(AdiabatClimate), intent(in) :: self
     end function
 
-    module subroutine solve_rce(self, P_i_surf, T_surf_guess, T_guess, options, err)
+    module subroutine solve_rce_default(self, P_i_surf, T_surf_guess, T_guess, options, err)
       class(AdiabatClimate), intent(inout) :: self
       real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
+      type(RCEOptions), optional, intent(in) :: options
+      character(:), allocatable, intent(out) :: err
+    end subroutine
+
+    module subroutine solve_rce_custom(self, P_i_surf, T_surf_guess, T_guess, sp_custom, P_custom, mix_custom, options, err)
+      class(AdiabatClimate), intent(inout) :: self
+      real(dp), intent(in) :: P_i_surf(:), T_surf_guess, T_guess(:)
+      character(*), intent(in) :: sp_custom(:) !! Gases to treat as dry, even when saturation data exist.
+      real(dp), intent(in) :: P_custom(:) !! Decreasing pressure in dyn/cm^2.
+      real(dp), intent(in) :: mix_custom(:,:) !! Relative weights, (pressure, species).
       type(RCEOptions), optional, intent(in) :: options
       character(:), allocatable, intent(out) :: err
     end subroutine

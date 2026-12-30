@@ -2,8 +2,8 @@ program test_rce
   use clima, only: dp, AdiabatClimate, RCEOptions
   use clima_test_paths, only: fixture_file, data_dir
   use clima_rce_thermo, only: lift_parcel
-  use clima_rce_profile, only: RCEColumn, reconstruct
-  use clima_rce_solver, only: storage_column, solve_face, advance, RCEStepper, RCEResult
+  use clima_rce_profile, only: RCEColumn, reconstruct, gap_tangents
+  use clima_rce_solver, only: storage_column, solve_face, advance, RCEStepper, RCEResult, thermal_balance
   use clima_const, only: Rgas
   use clima_eqns, only: heat_capacity_eval
   implicit none
@@ -78,6 +78,9 @@ program test_rce
   if (.not.good.or.maxval(abs(guess-y))>1.e-9_dp) error stop 'gap round trip'
   if (maxval(abs(sum(col%x,dim=1)-1))>1.e-12_dp) error stop 'column normalization'
   if (maxval(abs(budget-col%condensed-col%p(1)*col%x(:,1)))>1.e-6_dp) error stop 'surface budget'
+  call test_tangents()
+  call test_thermal_balance()
+  call test_refresh()
   call test_faces()
   call test_small_gap()
   call test_retries()
@@ -94,6 +97,8 @@ program test_rce
     budget(1)=1.e7_dp
     budget(3)=100
     initial=190
+    call c%initialize_stepper(budget,260._dp,initial,['N2','N2'],[1.e6_dp],reshape([1._dp,1._dp],[1,2]),err=err)
+    if (.not.allocated(err).or.c%stepper_active()) error stop 'duplicate dry gas'
     call c%initialize_stepper(budget,260._dp,initial,err=err)
     if (allocated(err)) error stop err
     do while (c%rce_result%status=='running')
@@ -116,6 +121,93 @@ program test_rce
   end block
 
 contains
+  subroutine test_tangents()
+    type(RCEColumn) :: trial
+    real(dp) :: jac(9,9),state(9)
+    integer :: i
+    ! Compare the propagated and directly perturbed moist profiles.
+    call gap_tangents(c%sp,c%RH,col,y,100._dp,.01_dp,jac,good)
+    if (.not.good) error stop 'gap tangents'
+    do i=2,9
+      trial=col
+      state=y
+      state(i)=state(i)+.001_dp
+      call reconstruct(c%sp,c%RH,budget,100._dp,.01_dp,state,trial,.false.,good,first=i)
+      if (.not.good) error stop 'gap perturbation'
+      if (maxval(abs(jac(:,i)-(trial%t-col%t)/.001_dp))>.005_dp) error stop 'propagated temperature derivative'
+    enddo
+  end subroutine
+
+  subroutine test_thermal_balance()
+    real(dp) :: state(4),flux(4),thermal(4,4),err_k
+    integer :: base
+    state=[300._dp,0._dp,1._dp,0._dp]
+    ! Internal convective fluxes cancel, even for the surface block.
+    flux=[10._dp,.001_dp,20._dp,0._dp]
+    thermal=0
+    thermal(2,:)=[-1._dp,-1._dp,.0005_dp,.0005_dp]
+    thermal(4,3:)=-.0005_dp
+    call thermal_balance(state,flux,thermal,err_k,base)
+    if (base/=2.or.abs(err_k-.5_dp)>1.e-6_dp) error stop 'weakly emitting block'
+    thermal=0
+    call thermal_balance(state,flux,thermal,err_k,base)
+    if (err_k<1.e10_dp) error stop 'unbalanced transparent block'
+    flux(2)=1.e-12_dp
+    call thermal_balance(state,flux,thermal,err_k,base)
+    if (err_k/=0) error stop 'balanced transparent block'
+  end subroutine
+
+  subroutine test_refresh()
+    type(RCEStepper) :: s,nonlinear
+    type(RCEResult) :: result
+    character(:), allocatable :: msg
+    logical :: valid
+
+    s%y=[300._dp,2._dp]
+    s%flux=[0._dp,1._dp]
+    s%capacity=[1._dp,1._dp]
+    allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2),s%thermal(2,2))
+    call simple_column(s%y,s%current,1,valid)
+    s%dt=100
+    ! Deliberately overestimate the cooling slope. The first trial moves
+    ! only 0.2 K. The complete derivative should give 1/(1+1/dt) K.
+    s%thermal=0
+    s%thermal(2,2)=-5
+    nonlinear=s
+    call advance(s,result,simple_column,cooling,msg)
+    if (allocated(msg)) error stop msg
+    if (result%jacobian_retries/=1.or.result%full_jacobian_steps/=1) error stop 'missed refresh'
+    if (result%steps/=1.or.result%pseudo_time/=100.or.result%rejected/=0) error stop 'refresh advanced clock'
+    if (result%radiation_columns/=3.or.result%radiation_calls/=5) error stop 'refresh accounting'
+    if (abs(s%y(2)-2-100._dp/101)>1.e-10_dp.or.s%force_full_next) error stop 'refresh state'
+
+    ! With a curved flux law even the full derivative misses. Accept
+    ! once and start the next step with full derivatives as well.
+    result=RCEResult()
+    call advance(nonlinear,result,simple_column,curved_cooling,msg)
+    if (allocated(msg)) error stop msg
+    if (.not.nonlinear%force_full_next.or.result%jacobian_retries/=1) error stop 'lost full derivative request'
+    call advance(nonlinear,result,simple_column,curved_cooling,msg)
+    if (allocated(msg)) error stop msg
+    if (result%full_jacobian_steps/=2.or.result%jacobian_retries/=1) error stop 'repeated cheap proposal'
+  end subroutine
+
+  subroutine curved_cooling(column,flux,capacity,msg)
+    type(RCEColumn), intent(in) :: column
+    real(dp), intent(out) :: flux(:),capacity(:)
+    character(:), allocatable, intent(out) :: msg
+    call cooling(column,flux,capacity,msg)
+    flux(2)=flux(2)+0.8_dp*(column%t(2)-302)**2
+  end subroutine
+
+  subroutine cooling(column,flux,capacity,msg)
+    type(RCEColumn), intent(in) :: column
+    real(dp), intent(out) :: flux(:),capacity(:)
+    character(:), allocatable, intent(out) :: msg
+    flux=[300._dp,303._dp]-column%t
+    capacity=1
+  end subroutine
+
   subroutine test_small_gap()
     real(dp) :: state(2),flux(2),a(2,2),mass(2,2),z(2),w(2),dt
     logical :: free(2),change(2),orientation,ok
@@ -156,7 +248,8 @@ contains
     s%flux=[-1._dp,0._dp]
     s%capacity=[1._dp,1._dp]
     allocate(s%jac(2,2),s%mass(2,2),s%tangent(2,2))
-    call simple_column(s%y,s%current,valid)
+    call simple_column(s%y,s%current,1,valid)
+    s%options%full_jacobian=.true.
     s%dt=1
     s%options%dt_reduction=0.5_dp
     s%options%dt_growth=3
@@ -170,7 +263,8 @@ contains
     if (any(s%y/=[299.75_dp,1._dp])) error stop 'retry state'
   end subroutine
 
-  subroutine simple_column(state,column,valid)
+  subroutine simple_column(state,column,first,valid)
+    integer, intent(in) :: first
     real(dp), intent(inout) :: state(:)
     type(RCEColumn), intent(inout) :: column
     logical, intent(out) :: valid
