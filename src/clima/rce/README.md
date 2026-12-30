@@ -56,8 +56,7 @@ parcel substeps can still introduce nonsmooth derivatives.
 
 Use physical interfaces from the surface upward. Let $F$ be net downward
 radiative flux plus internal heat, in W/m². Its last entry is the top balance.
-With the doubled grid the two ghost layers are above the last physical
-interface. Summing the steady layer balances from the surface gives the
+Summing the steady layer balances from the surface gives the
 required upward convective flux $F_i$ at each internal interface.
 
 Write $y=(T_s,g_1,\ldots,g_N)$ for temperature and gaps. At equilibrium
@@ -73,8 +72,11 @@ Here $J=\partial F/\partial y$ includes composition, opacity and changing
 surface pressure. Start each linearization with the positive gaps free.
 Solve the top equation and the flux equations for the free gaps, with all
 other new gaps zero. Close every strictly negative free gap and reopen
-interfaces with constrained transport below $-10^{-9}$ W/m², requesting
-missing derivative columns as needed. When $M/\Delta t$ is large, clipping
+interfaces with negative constrained transport beyond the rounding allowance
+for that row. With $d=z-y$ and double precision machine epsilon $\epsilon$,
+the allowance is $8\epsilon (|F|+|J||d|+|M||d|/\Delta t)$, taking absolute
+values element by element before multiplication. Request missing derivative
+columns as needed. When $M/\Delta t$ is large, clipping
 even a tiny negative gap to zero can change the energy balance appreciably.
 Solve again on the new face to keep storage and flux consistent. A cycle
 or singular solve rejects the trial timestep. The face is reconsidered on
@@ -100,7 +102,27 @@ termination of the pivot iteration or uniqueness of climate equilibrium.
 
 A reversal of the selected determinant sign rejects a large step that has
 crossed a singularity on that face. An even number of crossings can escape
-this check. The 40 K change limit, 5 K reconstruction error limit, doubling
-and quartering of timesteps are configurable empirical defaults. The
+this check. By default the maximum change is $\max(40,40T/300)$ in K at
+each level, with a 5 K reconstruction error limit. Accepted steps triple
+the timestep and rejected attempts reduce it by a factor of four. The
 integration omits the full energy budget of moving mass and surface
 reservoirs. Interpret the trajectory as numerical continuation.
+
+## Stopping criteria
+
+Check the flux constraints on the accepted column against the larger of
+the absolute tolerance and the relative tolerance times the magnitude of
+net stellar flux at the top plus internal heat. Retain a separate check
+on the heating of weakly radiating layers.
+
+For a free temperature and the neutral layers above it, let $H$ be the
+flux difference across that block (upper minus lower, omitting the lower
+term for the surface block). Let $S$ be the derivative of $H$ for a uniform
+temperature increase of that block at fixed optical properties. Test
+$|H| \le \epsilon G + |S|\,\mathrm{thermal\_atol}$, where $G$ is the
+larger sum of incoming and outgoing radiation at the two ends.
+Within the block, repeat the test on the portion above each neutral
+interface, replacing $|H|$ by $\max(H,0)$. Upward convection can supply
+energy lost by cooling in that portion. Removing a heating surplus would
+require downward convection. The check uses the existing thermal response
+matrix and requires no additional radiation evaluations.

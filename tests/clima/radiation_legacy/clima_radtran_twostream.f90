@@ -154,7 +154,7 @@ contains
   end subroutine
 
   subroutine two_stream_ir(nz, tau, w0, gt, emissivity, has_hard_surface, tau_min, bplanck, &
-                           fup, fdn)
+                           fup, fdn, emission)
     use clima_const, only: pi
     integer, intent(in) :: nz
     real(dp), intent(in) :: tau(nz)
@@ -165,6 +165,7 @@ contains
     real(dp), intent(in) :: tau_min
     real(dp), intent(in) :: bplanck(nz+1)
     real(dp), intent(out) :: fup(nz+1), fdn(nz+1)
+    real(dp), optional, intent(in) :: emission(nz,2)
 
     ! local
     real(dp) :: gam1(nz), gam2(nz)
@@ -177,7 +178,7 @@ contains
     integer :: i, l
     real(dp) :: wrk_real, Ssfc, Rsfc
     real(dp) :: b0n, b1n
-    real(dp) :: b_avg, b1_bot
+    real(dp) :: b_avg, b1_bot, bottom_depth
 
     real(dp), parameter :: u1 = 0.5_dp ! (Hemispheric mean)
     real(dp), parameter :: norm = 2.0_dp*pi*u1
@@ -213,6 +214,16 @@ contains
     ! C+ and C- (Equation 27)
     ! norm = 2.0_dp*pi*u1 (parameter)
     do i=1,nz
+      ! For the nonisothermal parity test prescribe each slab's two
+      ! outgoing sources at zero incident flux. Keep the Toon homogeneous
+      ! solution, interface matching and tridiagonal solve unchanged.
+      if (present(emission)) then
+        cp0(i) = emission(i,1)
+        cmb(i) = emission(i,2)
+        cpb(i) = 0
+        cm0(i) = 0
+        cycle
+      endif
       if (tau(i) <= tau_min) then
         ! NOTE: Toon et al. effectively use a linear-in-optical-depth source
         ! function slope b1n = (B_{i+1}-B_i)/tau(i). For very optically thin layers
@@ -238,10 +249,13 @@ contains
     else
       ! PICASO-like no-hard-surface thermal lower BC:
       ! B_surface = pi * (B_bottom + mu1 * dB/dtau), with mu1=u1=0.5.
-      if (tau(nz) <= tau_min) then
+      ! Prescribed sources use temperatures at the layer centers.
+      bottom_depth = tau(nz)
+      if (present(emission)) bottom_depth = 0.5_dp*bottom_depth
+      if (bottom_depth <= tau_min) then
         b1_bot = 0.0_dp
       else
-        b1_bot = (bplanck(nz+1) - bplanck(nz))/tau(nz)
+        b1_bot = (bplanck(nz+1) - bplanck(nz))/bottom_depth
       endif
       Ssfc = pi*(bplanck(nz+1) + u1*b1_bot)
     endif

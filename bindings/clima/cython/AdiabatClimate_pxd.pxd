@@ -250,11 +250,13 @@ cdef extern void adiabatclimate_n_ocean_get_size(AdiabatClimate *ptr, int *dim1,
 cdef extern void adiabatclimate_n_ocean_get(AdiabatClimate *ptr, int *dim1, int *dim2, double *arr)
 
 cdef extern void clima_rce_defaults(int *, double *, double *, double *, double *,
-                                    double *, double *, double *, double *)
+                                    double *, double *, double *, double *, double *, bool *, double *)
 cdef extern void clima_rce_start(AdiabatClimate *, int, double *, double, int, double *,
-                                 int, double, double, double, double, double, double, double, double, bool, char *)
+                                 int, double, double, double, double, double, double, double, double, double, bool, double,
+                                 int, char *, int, double *, double *, bool, char *)
 cdef extern void clima_rce_step(AdiabatClimate *, char *)
 cdef extern void clima_rce_destroy(AdiabatClimate *)
 cdef extern bool clima_rce_active(AdiabatClimate *)
 cdef extern void clima_rce_result(AdiabatClimate *, char *, int *, int *, int *, int *, int *, int *, int *,
-                                  double *, double *, double *, double *, double *, double *, bool *)
+                                  double *, double *, double *, double *, double *, double *, bool *,
+                                  double *, int *, int *, int *, int *, int *, double *)

@@ -5,7 +5,10 @@ program test
 
   call compare_with_legacy()
   call test_linear_extrapolation()
+  call test_cold_planck()
   call test_layer_adding()
+  call test_thermal_response()
+  call test_thermal_source()
   call test_thermal_refinement()
   call test_mixing([0.2d0,0.3d0,0.5d0])
   call test_mixing([0.1d0,0.12d0,0.14d0,0.18d0,0.16d0,0.1d0,0.09d0,0.11000001d0])
@@ -14,6 +17,18 @@ program test
   print *, "Radiative transfer and custom optical property checks passed."
 
 contains
+
+  subroutine test_cold_planck()
+    use ieee_arithmetic, only: ieee_get_flag, ieee_set_flag, ieee_overflow
+    use clima_const, only: dp
+    use clima_eqns, only: planck_fcn
+    real(dp) :: radiance
+    logical :: overflow
+    call ieee_set_flag(ieee_overflow,.false.)
+    radiance = planck_fcn(1.e15_dp,10._dp)
+    call ieee_get_flag(ieee_overflow,overflow)
+    if (overflow .or. radiance /= 0) error stop 'Cold shortwave Planck tail'
+  end subroutine
 
   subroutine test_layer_adding()
     use ieee_arithmetic, only: ieee_is_finite
@@ -43,6 +58,98 @@ contains
       reflected(i) = up(1)
     enddo
     if (abs(reflected(2)-0.5_dp*(reflected(1)+reflected(3))) > 1.e-10_dp) error stop 'Discontinuous beam'
+  end subroutine
+
+  subroutine test_thermal_response()
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    type(SlabWork) :: work
+    real(dp) :: tau(4),omega(4),g(4),db(5),up(5),down(5),source(5),h(5,5),src(5,5)
+    integer :: j,boundary,scatter
+    call init_slabs(work,4)
+    tau = [0._dp,1.e-7_dp,0.2_dp,10._dp]
+    g = 0.75_dp
+    db = 1
+    ! Fixed-optics transfer is linear in the Planck radiances. Use a
+    ! unit source in each cell to check every entry, including the ends.
+    do scatter = 0,1
+      omega = scatter*[0._dp,1._dp,0.65_dp,0.99_dp]
+      do boundary = 1,2
+        h = 0
+        call thermal_response_band(4,tau,omega,g,0.65_dp,boundary==1,1.e-6_dp,pi*db,h,src)
+        do j = 1,5
+          source = 0
+          source(j) = 1
+          call thermal_transfer(work,4,tau,omega,g,0.65_dp,boundary==1,1.e-6_dp,source,up,down)
+          if (maxval(abs(down-up-h(j,:)))>1.e-12_dp) error stop 'Thermal source response'
+        enddo
+      enddo
+    enddo
+  end subroutine
+
+  subroutine test_thermal_source()
+    use clima_const, only: dp, pi
+    use clima_radiation_transfer
+    implicit none
+    type(SlabWork) :: work
+    integer, parameter :: n = 4
+    real(dp) :: tau(n),zero(n),b(n+1),up(n+1),down(n+1),e,t,s,h,omega(n)
+    integer :: i,j,scatter
+    call init_slabs(work,n)
+    zero = 0
+
+    ! Isolate layer 2's emission by removing transmitted incident flux.
+    ! For pure absorption at unit depth the half-layer transmission is e.
+    ! The directional slope is e^2 and the far-face weight is e*(1-2*e).
+    tau = 1
+    b = 0
+    b(3) = 1
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    e = exp(-1._dp)
+    t = e*e
+    s = 0.5_dp*e*(1-2*e)*(1-t)
+    if (abs((up(2)-t*up(3))/pi-s) > 1.e-13_dp .or. &
+        abs((down(3)-t*down(2))/pi-(t+s)) > 1.e-13_dp) error stop 'Directional and curvature weights'
+
+    ! Thin gray equilibrium over a black surface has constant net flux.
+    ! In units of pi, B(x)=(1/2+x)/(1+n*h) at optical depth x.
+    h = 1.e-4_dp/n
+    tau = h
+    b(1:n) = [(0.5_dp+(i-0.5_dp)*h,i=1,n)]/(1+n*h)
+    b(n+1) = 1
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    if (maxval(abs((up-down)/pi-1/(1+n*h))) > h**2) error stop 'Thin gray equilibrium'
+
+    ! In the opaque interior the net upward flux divided by pi tends to
+    ! dB/dtau. Evaluate it halfway down a quadratic profile.
+    tau = 100
+    b(1:n) = [(1+((i-.5_dp)/n)**2,i=1,n)]
+    b(n+1) = 2
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    if (abs((up(3)-down(3))/pi-1/(n*tau(1))) > 1.e-13_dp) error stop 'Opaque diffusion limit'
+
+    ! At fixed optics a hotter neighbor or reflecting ground must never
+    ! cool a layer. Exercise a nearly transparent cell between absorbers.
+    tau = [1.e-5_dp,1._dp,1.e-10_dp,0.1_dp]
+    do scatter = 0,1
+      omega = scatter*0.75_dp
+      do j = 1,n+1
+        b = 0
+        b(j) = 1
+        call thermal_transfer(work,n,tau,omega,zero,0.01_dp,.true.,1.e-6_dp,b,up,down)
+        do i = 1,n
+          if (i == j) cycle
+          if (down(i)-up(i)-down(i+1)+up(i+1) < -1.e-13_dp) error stop 'Negative cross-heating'
+        enddo
+      enddo
+    enddo
+
+    ! The temperature of a transparent cell must be invisible in both streams.
+    tau(3) = 0
+    b = 0
+    b(3) = 1
+    call thermal_transfer(work,n,tau,zero,zero,1._dp,.true.,1.e-6_dp,b,up,down)
+    if (maxval(abs(up)+abs(down)) > 1.e-15_dp) error stop 'Transparent neighbor affects emission'
   end subroutine
 
   subroutine test_thermal_refinement()
@@ -127,6 +234,7 @@ contains
   subroutine test_Radtran()
     use iso_fortran_env, only: output_unit
     use clima, only: Radtran, TAU_MODE_DZ
+    use clima_radtran, only: thermal_response
     use clima_types, only: AtmosphereFile, unpack_atmospherefile
     use clima_eqns, only: vertical_grid
     use clima_const, only: k_boltz, dp
@@ -217,6 +325,33 @@ contains
     close(1)
 
     write(output_unit,'(a)') rad%opacities2yaml()
+
+    ! Compare a directional derivative to two complete fixed-opacity
+    ! sweeps, including both ends of the column and shared interior faces.
+    block
+      real(dp), parameter :: eps = 0.002_dp
+      real(dp) :: h(nz+1,nz+1), v(nz+1), base(nz+1), trial(nz+1), fd(nz+1)
+      integer :: boundary, sign
+      base = [T(1)+10,T]
+      v = [(cos(real(i,dp)),i=1,nz+1)]
+      rad%surface_emissivity = 0.72_dp
+      do boundary = 1,2
+        rad%has_hard_surface = boundary==1
+        call thermal_response(rad,base,h,err)
+        call check_error(err)
+        fd = 0
+        do sign = -1,1,2
+          trial = base+sign*eps*v
+          call rad%radiate(trial(1),trial(2:),P,densities,dz,pdensities,radii, &
+                           compute_solar=.false.,compute_opacity=.false.,err=err)
+          call check_error(err)
+          fd = fd+sign*rad%f_total*1.e-3_dp/(2*eps)
+        enddo
+        if (maxval(abs(fd-matmul(h,v)))>1.e-7_dp*max(1._dp,maxval(abs(fd)))) error stop 'Thermal derivative'
+      enddo
+      rad%has_hard_surface = .true.
+      rad%surface_emissivity = 1
+    end block
 
     ! Test custom opacity
     block

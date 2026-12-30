@@ -66,9 +66,17 @@ contains
     real(dp), intent(in) :: nu ! (1/s) 
     real(dp), intent(in) :: T ! (K)
     real(dp) :: B ! mW sr^−1 m^−2 Hz^-1
-    
-    B = 1.0e3_dp*((2.0_dp*plank*nu**3.0_dp)/(c_light**2.0_dp)) * &
-        ((1.0_dp)/(exp((plank*nu)/(k_boltz*T)) - 1.0_dp)) 
+    real(dp) :: x, prefactor
+
+    x = (plank*nu)/(k_boltz*T)
+    prefactor = 1.0e3_dp*((2.0_dp*plank*nu**3.0_dp)/(c_light**2.0_dp))
+    ! In the Wien tail, 1-exp(-x) is unity to working precision.
+    ! Avoid overflowing exp(x) in shortwave bins of a cold column.
+    if (x > -log(epsilon(x))) then
+      B = prefactor*exp(-x)
+    else
+      B = prefactor*(1.0_dp/(exp(x)-1.0_dp))
+    endif
     
   end function
   

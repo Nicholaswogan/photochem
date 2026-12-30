@@ -1,247 +1,163 @@
 submodule(clima_adiabat) clima_adiabat_altitude
-  use clima_useful, only: solve_ivp_dop853
+  use ieee_arithmetic, only: ieee_is_finite
+  use clima_const, only: Rgas
+  use clima_eqns, only: gravity
   implicit none
-
-  type :: AltitudeIntegrationData
-    type(linear_interp_1d) :: T_interp
-    type(linear_interp_1d) :: mubar_interp
-    real(dp), pointer :: P_e(:) => NULL()
-    real(dp), pointer :: z_e(:) => NULL()
-    real(dp) :: planet_mass
-    real(dp) :: planet_radius
-  end type
 
 contains
 
   module subroutine AdiabatClimate_compute_altitude(self, err)
-    use clima_eqns, only: gravity
     class(AdiabatClimate), intent(inout) :: self
     character(:), allocatable, intent(out) :: err
 
-    type(AltitudeIntegrationData), target :: d
-    integer :: i, j, ierr, k
-    integer :: j_start_top, j_start_bot
-    real(dp) :: z_shift, z_ref_for_radius
-    real(dp) :: sentinel
-    logical :: is_on_k, is_on_kp1
-    real(dp), allocatable :: T_grid(:), mubar_grid(:), P_grid(:)
-    real(dp), allocatable :: P_interp(:), T_interp(:), mubar_interp(:)
-    real(dp), allocatable, target :: P_e(:), z_e(:)
+    type(linear_interp_1d) :: T_interp, mubar_interp
+    integer :: i, j, k, first_above, n, ierr
+    real(dp) :: p_ref, z_surf
+    real(dp) :: p(2*self%nz+1), z(2*self%nz+1)
+    real(dp) :: logp(self%nz+1), temp(self%nz+1), mubar(self%nz+1)
     character(256) :: msg
 
-    if (self%nz < 2) then
+    n = self%nz
+    if (n < 2) then
       err = 'compute_altitude requires nz >= 2'
       return
     endif
-    if (self%P_surf <= 0.0_dp .or. self%P_top <= 0.0_dp) then
-      err = 'compute_altitude requires positive P_surf and P_top'
+    ! Interleave edges and centers so no integration interval crosses
+    ! a knot of either piecewise linear profile.
+    p(1) = self%P_surf
+    p(2::2) = self%P
+    p(2*n+1) = self%P_top
+    if (.not.all(ieee_is_finite([self%P_surf,self%P,self%P_top,self%reference_pressure]))) then
+      err = 'compute_altitude requires finite pressures'
+      return
+    endif
+    if (min(self%P_surf,minval(self%P),self%P_top)<=0) then
+      err = 'compute_altitude requires positive pressures'
+      return
+    endif
+    p(3:2*n-1:2) = sqrt(self%P(:n-1)*self%P(2:))
+    if (minval(p(:2*n)-p(2:))<=10*spacing(p(1))) then
+      err = 'compute_altitude requires positive, strictly decreasing pressures'
       return
     endif
 
-    allocate(P_e(2*self%nz+1), z_e(2*self%nz+1))
-    allocate(T_grid(self%nz+1), mubar_grid(self%nz+1), P_grid(self%nz+1))
-    allocate(P_interp(self%nz+1), T_interp(self%nz+1), mubar_interp(self%nz+1))
-
-    P_e(1) = self%P_surf
-    do i = 1,self%nz
-      P_e(2*i) = self%P(i)
-      if (i < self%nz) P_e(2*i+1) = sqrt(self%P(i)*self%P(i+1))
-    enddo
-    P_e(2*self%nz+1) = self%P_top
-
-    if (minval(P_e(1:2*self%nz) - P_e(2:2*self%nz+1)) <= 10.0_dp*spacing(P_e(1))) then
-      err = 'compute_altitude: pressure grid is not strictly decreasing.'
-      return
-    endif
-
-    P_grid(1) = self%P_surf
-    T_grid(1) = self%T_surf
-    mubar_grid(1) = 0.0_dp
+    ! The interpolators take knots in order of increasing pressure.
+    logp(:n) = log10(self%P(n:1:-1))
+    logp(n+1) = log10(self%P_surf)
+    temp(:n) = self%T(n:1:-1)
+    temp(n+1) = self%T_surf
+    mubar = 0
     do j = 1,self%sp%ng
-      mubar_grid(1) = mubar_grid(1) + self%f_i_surf(j)*self%sp%g(j)%mass
+      mubar(:n) = mubar(:n) + self%f_i(n:1:-1,j)*self%sp%g(j)%mass
+      mubar(n+1) = mubar(n+1) + self%f_i_surf(j)*self%sp%g(j)%mass
     enddo
-    do i = 1,self%nz
-      P_grid(i+1) = self%P(i)
-      T_grid(i+1) = self%T(i)
-      mubar_grid(i+1) = 0.0_dp
-      do j = 1,self%sp%ng
-        mubar_grid(i+1) = mubar_grid(i+1) + self%f_i(i,j)*self%sp%g(j)%mass
-      enddo
-    enddo
-
-    do i = 1,self%nz+1
-      P_interp(i) = log10(P_grid(self%nz+2-i))
-      T_interp(i) = T_grid(self%nz+2-i)
-      mubar_interp(i) = mubar_grid(self%nz+2-i)
-    enddo
-
-    call d%T_interp%initialize(P_interp, T_interp, ierr)
+    call T_interp%initialize(logp,temp,ierr)
     if (ierr /= 0) then
       err = 'compute_altitude: failed to initialize temperature interpolator.'
       return
     endif
-    call d%mubar_interp%initialize(P_interp, mubar_interp, ierr)
+    call mubar_interp%initialize(logp,mubar,ierr)
     if (ierr /= 0) then
       err = 'compute_altitude: failed to initialize mubar interpolator.'
       return
     endif
 
-    d%P_e => P_e
-    d%z_e => z_e
-    d%planet_mass = self%planet_mass
-    d%planet_radius = self%planet_radius
-
-    sentinel = 1.0e300_dp
-    z_e(:) = sentinel
-
-    if (self%reference_pressure > 0.0_dp) then
-      if (self%reference_pressure < self%P_top .or. self%reference_pressure > self%P_surf) then
-        write(msg,'(a,1pe11.4,a,1pe11.4,a,1pe11.4,a)') &
-          'compute_altitude: reference_pressure=', self%reference_pressure, &
-          ' outside model domain [', self%P_top, ', ', self%P_surf, ']'
-        err = trim(msg)
-        return
-      endif
-    endif
-
-    if (self%reference_pressure <= 0.0_dp) then
-      call integrate_altitude_profile(d, self%rtol, self%atol, err)
-      if (allocated(err)) return
-      z_ref_for_radius = 0.0_dp
-    else
-      do k = 1,size(P_e)-1
-        if (self%reference_pressure <= P_e(k) .and. self%reference_pressure >= P_e(k+1)) then
-          exit
-        endif
-      enddo
-      if (k > size(P_e)-1) then
-        write(msg,'(a,1pe11.4,a,1pe11.4,a,1pe11.4,a)') &
-          'compute_altitude: could not bracket reference pressure ', self%reference_pressure, &
-          ' in [', P_e(size(P_e)), ', ', P_e(1), ']'
-        err = trim(msg)
-        return
-      endif
-
-      is_on_k = self%reference_pressure == P_e(k)
-      is_on_kp1 = self%reference_pressure == P_e(k+1)
-
-      if (is_on_k) then
-        z_e(k) = 0.0_dp
-        j_start_top = k + 1
-        j_start_bot = k - 1
-      elseif (is_on_kp1) then
-        z_e(k+1) = 0.0_dp
-        j_start_top = k + 2
-        j_start_bot = k
-      else
-        j_start_top = k + 1
-        j_start_bot = k
-      endif
-
-      ! Integrate from reference pressure upward (toward lower pressures/top).
-      if (j_start_top <= size(P_e)-1) then
-        call integrate_altitude_segment(d, self%rtol, self%atol, &
-                                        self%reference_pressure, 0.0_dp, &
-                                        j_start_top, size(P_e)-1, +1, err)
-        if (allocated(err)) return
-      endif
-
-      ! Integrate from reference pressure downward (toward higher pressures/surface).
-      if (j_start_bot >= 1) then
-        call integrate_altitude_segment(d, self%rtol, self%atol, &
-                                        self%reference_pressure, 0.0_dp, &
-                                        j_start_bot, 1, -1, err)
-        if (allocated(err)) return
-      endif
-
-      do i = 1,size(P_e)-1
-        if (z_e(i) == sentinel) then
-          err = 'compute_altitude: failed to populate altitude profile from reference-pressure integration.'
-          return
-        endif
-      enddo
-
-      ! Keep stored altitude surface-anchored for compatibility.
-      z_shift = z_e(1)
-      z_e(1:size(P_e)-1) = z_e(1:size(P_e)-1) - z_shift
-      z_e(size(P_e)) = z_e(size(P_e)-1) + (z_e(size(P_e)-1) - z_e(size(P_e)-2))
-      z_ref_for_radius = -z_shift
-    endif
-
-    do i = 1,self%nz
-      self%z(i) = z_e(2*i)
-      self%dz(i) = z_e(2*i+1) - z_e(2*i-1)
-      self%gravity(i) = gravity(self%planet_radius, self%planet_mass, self%z(i) - z_ref_for_radius)
-    enddo
-    self%P_edges(:) = P_e(1::2)
-    self%gravity_surf = gravity(self%planet_radius, self%planet_mass, -z_ref_for_radius)
-    call self%compute_scale_height()
-
-  end subroutine
-
-  subroutine integrate_altitude_profile(d, rtol, atol, err)
-    type(AltitudeIntegrationData), intent(inout) :: d
-    real(dp), intent(in) :: rtol, atol
-    character(:), allocatable, intent(out) :: err
-
-    d%z_e(1) = 0.0_dp
-
-    call integrate_altitude_segment(d, rtol, atol, &
-                                    d%P_e(1), 0.0_dp, &
-                                    2, size(d%P_e)-1, +1, err)
-    if (allocated(err)) return
-    d%z_e(size(d%z_e)) = d%z_e(size(d%z_e)-1) + (d%z_e(size(d%z_e)-1) - d%z_e(size(d%z_e)-2))
-
-  end subroutine
-
-  subroutine integrate_altitude_segment(d, rtol, atol, &
-                                        P_start, z_start, &
-                                        j_start, j_end, j_step, err)
-    type(AltitudeIntegrationData), target, intent(inout) :: d
-    real(dp), intent(in) :: rtol, atol
-    real(dp), intent(in) :: P_start, z_start
-    integer, intent(in) :: j_start, j_end, j_step
-    character(:), allocatable, intent(out) :: err
-
-    integer :: idid, m, i, idx
-    real(dp), allocatable :: x_eval(:), y_eval(:,:)
-
-    m = abs(j_end - j_start) + 1
-    allocate(x_eval(m), y_eval(1,m))
-
-    do i = 1,m
-      idx = j_start + (i-1)*j_step
-      x_eval(i) = d%P_e(idx)
-    enddo
-
-    call solve_ivp_dop853(rhs_altitude_segment, P_start, [z_start], x_eval, rtol, atol, y_eval, idid, err)
-    if (allocated(err)) return
-    if (idid < 0) then
-      err = 'compute_altitude: altitude segment integration failed.'
+    p_ref = self%reference_pressure
+    if (p_ref <= 0) p_ref = self%P_surf
+    if (p_ref < self%P_top.or.p_ref > self%P_surf) then
+      write(msg,'(a,1pe11.4,a,1pe11.4,a,1pe11.4,a)') &
+        'compute_altitude: reference_pressure=', p_ref, &
+        ' outside model domain [', self%P_top, ', ', self%P_surf, ']'
+      err = trim(msg)
       return
     endif
 
-    do i = 1,m
-      idx = j_start + (i-1)*j_step
-      d%z_e(idx) = y_eval(1,i)
+    ! Radius equals planet_radius at p_ref, which can lie between samples.
+    ! Integrate in both directions from that point, skipping an exact hit.
+    k = count(p > p_ref)
+    first_above = k+1
+    if (p(k+1) == p_ref) then
+      z(k+1) = 0
+      first_above = k+2
+    endif
+    call integrate(first_above, 2*n, 1)
+    if (allocated(err)) return
+    call integrate(k, 1, -1)
+    if (allocated(err)) return
+
+    ! Report heights above the surface. Preserve the symmetric upper
+    ! half of the last cell and use radius-relative heights for gravity.
+    z_surf = z(1)
+    z(:2*n) = z(:2*n) - z_surf
+    z(2*n+1) = z(2*n) + (z(2*n) - z(2*n-1))
+    do i = 1,n
+      self%z(i) = z(2*i)
+      self%dz(i) = z(2*i+1) - z(2*i-1)
+      self%gravity(i) = gravity(self%planet_radius, self%planet_mass, self%z(i)+z_surf)
     enddo
+    self%P_edges = p(1::2)
+    self%gravity_surf = gravity(self%planet_radius, self%planet_mass, z_surf)
+    call self%compute_scale_height()
 
   contains
 
-    subroutine rhs_altitude_segment(P, u, du)
-      use clima_eqns, only: gravity
-      use clima_eqns_water, only: Rgas_cgs => Rgas
-      real(dp), intent(in) :: P
-      real(dp), intent(in) :: u(:)
-      real(dp), intent(out) :: du(:)
+    subroutine integrate(first,last,stride)
+      integer, intent(in) :: first,last,stride
+      integer :: idx
+      real(dp) :: p0, z0, t0, m0, t1, m1, r, h, grav
 
-      real(dp) :: T, mubar, grav
-      call d%T_interp%evaluate(log10(P), T)
-      call d%mubar_interp%evaluate(log10(P), mubar)
-      grav = gravity(d%planet_radius, d%planet_mass, u(1))
-      du(1) = -(Rgas_cgs*T)/(grav*P*mubar)
+      if ((last-first)*stride < 0) return
+      p0 = p_ref
+      z0 = 0
+      call T_interp%evaluate(log10(p0),t0)
+      call mubar_interp%evaluate(log10(p0),m0)
+      do idx = first,last,stride
+        call T_interp%evaluate(log10(p(idx)),t1)
+        call mubar_interp%evaluate(log10(p(idx)),m1)
+        ! A reference above the last center uses the extrapolated profile.
+        if (.not.all(ieee_is_finite([t0,t1,m0,m1]))) then
+          err = 'compute_altitude requires finite temperatures and molar masses'
+          return
+        endif
+        if (min(t0,t1,m0,m1) <= 0) then
+          err = 'compute_altitude requires positive temperatures and molar masses'
+          return
+        endif
+        ! d(1/r)/d ln P = Rgas*T/(GM*mubar). Integrate in reciprocal
+        ! radius, then form dz directly to avoid subtracting two radii.
+        r = self%planet_radius + z0
+        grav = gravity(self%planet_radius,self%planet_mass,z0)
+        h = Rgas*mean_t_over_mu(t0,t1,m0,m1)*log(p0/p(idx))/grav
+        if (h >= r) then
+          err = 'compute_altitude: hydrostatic column has no finite upper radius'
+          return
+        endif
+        z0 = z0 + h/(1-h/r)
+        z(idx) = z0
+        p0 = p(idx)
+        t0 = t1
+        m0 = m1
+      enddo
     end subroutine
-
   end subroutine
+
+  ! Exact average of T/mubar for T and mubar linear in log pressure.
+  ! Map the interval to [-1,1]. Then w and v are the averages of
+  ! 1/(1+u*x) and x/(1+u*x). Use the series near constant composition
+  ! to avoid cancellation in (1-w)/u, including u=0.
+  pure real(dp) function mean_t_over_mu(t0,t1,m0,m1) result(avg)
+    real(dp), intent(in) :: t0,t1,m0,m1
+    real(dp) :: u, w, v
+
+    u = (m1-m0)/(m1+m0)
+    if (abs(u)<0.01_dp) then
+      v = -u*(1._dp/3+u*u*(1._dp/5+u*u*(1._dp/7+u*u/9)))
+      w = 1-u*v
+    else
+      w = atanh(u)/u
+      v = (1-w)/u
+    endif
+    avg = ((t1+t0)*w+(t1-t0)*v)/(m0+m1)
+  end function
 
 end submodule
